@@ -196,8 +196,11 @@
     try {
       await projects.remove(project.id);
       toast.success($t('project_deleted'));
-      await invalidateAll();
-      await goto('/');
+      // Navigate straight to the dashboard and refresh *its* data. Invalidating
+      // the current route first would re-run this project's layout load against
+      // the project that was just deleted, turning the successful delete into a
+      // spurious 404 ("Project not found") error.
+      await goto('/', { refreshAll: true });
     } catch (err) {
       toast.error(errorMessage(err, $t('failed_to_delete_project')));
       reportUnexpected(err);
