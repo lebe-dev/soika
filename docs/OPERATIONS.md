@@ -520,6 +520,10 @@ SENTRY_ENVIRONMENT=production   # optional environment tag
   sign-in**. This keeps the DSN off every unauthenticated route — the tradeoff
   is that errors on the login/setup pages (before authentication) are not
   captured.
+- **Expected client failures are not reported:** 4xx responses (an expired
+  session, a missing or forbidden resource) and errors raised deliberately by a
+  load render the in-app error page but stay out of Sentry. Only 5xx responses
+  and genuine failures are captured.
 - **Errors only:** performance tracing is disabled on both halves.
 
 > Note: the release build uses `panic = "abort"`, so panic events are captured

@@ -38,4 +38,15 @@ describe('reportUnexpected', () => {
     reportUnexpected(err);
     expect(captureException).toHaveBeenCalledWith(err);
   });
+
+  it('does not report a SvelteKit 4xx error object', () => {
+    reportUnexpected({ status: 404, message: 'Project not found' });
+    expect(captureException).not.toHaveBeenCalled();
+  });
+
+  it('reports an object with a 5xx status', () => {
+    const err = { status: 503, message: 'Service unavailable' };
+    reportUnexpected(err);
+    expect(captureException).toHaveBeenCalledWith(err);
+  });
 });
