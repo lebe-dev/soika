@@ -361,9 +361,9 @@
                 class={disabled ? 'opacity-50 grayscale' : undefined}
               />
               <div class="min-w-0 flex-1 pt-px">
-                <div class="flex items-center gap-2">
+                <div class="flex flex-wrap items-center gap-x-2 gap-y-1">
                   <span
-                    class="truncate text-[15px] font-medium tracking-[-0.01em] {disabled
+                    class="min-w-0 text-[15px] font-medium tracking-[-0.01em] wrap-anywhere {disabled
                       ? 'text-muted-foreground'
                       : ''}"
                   >
