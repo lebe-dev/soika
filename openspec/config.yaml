@@ -6,6 +6,10 @@ context: |
   Design changes for Soika's single-binary deployment, with the frontend embedded in the backend.
   During implementation, use the current conversation as the coordinator's context.
   Delegate every implementation task to a subagent. Run at most four subagents concurrently.
+  Each subagent implements its tasks on a separate feature branch in its own Git worktree.
+  The coordinator merges the feature branches into dev.
+  Write commit messages in English using Conventional Commits. Use only the subject line.
+  Omit attribution, including co-author trailers.
 
 operations:
   apply:
