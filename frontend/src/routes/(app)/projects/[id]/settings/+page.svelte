@@ -15,6 +15,7 @@
   import AlertmanagerTest from '$lib/components/alertmanager-test.svelte';
   import AlertmanagerSeverityControl from '$lib/components/alertmanager-severity-control.svelte';
   import AlertmanagerIntervalControl from '$lib/components/alertmanager-interval-control.svelte';
+  import ApiTokens from '$lib/components/api-tokens.svelte';
   import PageTitle from '$lib/components/page-title.svelte';
   import type { PageData } from './$types';
   import { cn } from '$lib/utils';
@@ -468,6 +469,10 @@
         <Button variant="outline" href={teamHref}>{$t('manage_team')}</Button>
       </Card.Content>
     </Card.Root>
+
+    {#key project.id}
+      <ApiTokens scope={{ kind: 'project', slug: project.id }} admin={isAdmin} />
+    {/key}
 
     <!-- Danger zone (admin only) -->
     {#if canEdit}

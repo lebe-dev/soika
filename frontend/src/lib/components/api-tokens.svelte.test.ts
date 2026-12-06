@@ -1,0 +1,259 @@
+// @vitest-environment jsdom
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { flushSync, mount, unmount } from 'svelte';
+import { setLocale } from '$lib/i18n';
+import type { PublicApiScope, PublicApiTokenSettings, PublicApiToken } from '$lib/api/public-api';
+import ApiTokens from './api-tokens.svelte';
+
+vi.mock('$lib/components/ui/sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
+
+const settings: PublicApiTokenSettings = {
+  enabled: true,
+  policy_source: 'ui',
+  can_edit_policy: true,
+  can_issue_read_only: true,
+  can_issue_read_write: true,
+  local_policy: {
+    admin_read_only: null,
+    admin_read_write: null,
+    contributor_read_only: null
+  },
+  effective_policy: {
+    admin_read_only: true,
+    admin_read_write: true,
+    contributor_read_only: false
+  },
+  inherited_restrictions: {
+    admin_read_only: false,
+    admin_read_write: false,
+    contributor_read_only: false
+  }
+};
+
+const token: PublicApiToken = {
+  id: 'token-1',
+  scope: 'team',
+  scope_id: 'team-id',
+  mode: 'read_only',
+  name: 'Reporter',
+  issuer_id: 'user-1',
+  created_at: '2026-12-06T00:00:00Z',
+  expires_at: null,
+  revoked_at: null,
+  can_rotate: true,
+  can_revoke: true
+};
+
+const request = vi.fn<typeof fetch>();
+let target: HTMLDivElement;
+let component: ReturnType<typeof mount> | undefined;
+
+beforeEach(() => {
+  request.mockReset();
+  vi.stubGlobal('fetch', request);
+  setLocale('en');
+  target = document.createElement('div');
+  document.body.append(target);
+});
+
+afterEach(async () => {
+  if (component) await unmount(component);
+  component = undefined;
+  target.remove();
+  vi.unstubAllGlobals();
+});
+
+function button(label: string): HTMLButtonElement {
+  const match = Array.from(target.querySelectorAll('button')).find(
+    (candidate) => candidate.textContent.trim() === label
+  );
+  if (!match) throw new Error(`Button not found: ${label}`);
+  return match;
+}
+
+function input(name: string, value: string) {
+  const element = target.querySelector(`input[name="${name}"]`);
+  if (!(element instanceof HTMLInputElement)) throw new Error(`Input not found: ${name}`);
+  flushSync(() => {
+    element.value = value;
+    element.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+}
+
+function select(name: string, value: string) {
+  const element = target.querySelector(`select[name="${name}"]`);
+  if (!(element instanceof HTMLSelectElement)) throw new Error(`Select not found: ${name}`);
+  flushSync(() => {
+    element.value = value;
+    element.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+}
+
+async function render(
+  scope: PublicApiScope,
+  {
+    permissions = settings,
+    tokens = [],
+    admin = true
+  }: {
+    permissions?: PublicApiTokenSettings;
+    tokens?: PublicApiToken[];
+    admin?: boolean;
+  } = {}
+) {
+  request.mockImplementationOnce(async () => Response.json(permissions));
+  if (permissions.enabled) request.mockImplementationOnce(async () => Response.json(tokens));
+  flushSync(() => {
+    component = mount(ApiTokens, { target, props: { scope, admin } });
+  });
+  await vi.waitFor(() => {
+    expect(target.querySelector('#api-tokens')).not.toBeNull();
+    expect(target.querySelector('[role="status"]')).toBeNull();
+  });
+}
+
+const instanceCases = [
+  ['7', { kind: 'seconds', seconds: 604800 }],
+  ['30', { kind: 'seconds', seconds: 2592000 }],
+  ['90', { kind: 'seconds', seconds: 7776000 }],
+  ['never', { kind: 'never' }]
+] satisfies [string, object][];
+
+it.each(instanceCases)(
+  'issues an instance token with the %s lifetime',
+  async (preset, lifetime) => {
+    await render({ kind: 'instance' });
+    request.mockImplementationOnce(async () =>
+      Response.json(
+        {
+          token: { ...token, scope: 'instance', scope_id: null, mode: 'read_write' },
+          secret: 'instance-secret'
+        },
+        { status: 201 }
+      )
+    );
+    input('token_name', 'Reporter');
+    select('token_mode', 'read_write');
+    select('token_lifetime', preset);
+    button('Issue token').click();
+    await vi.waitFor(() => expect(target.textContent).toContain('instance-secret'));
+    expect(request).toHaveBeenNthCalledWith(
+      3,
+      '/api/public-api/tokens/instance',
+      expect.objectContaining({
+        method: 'POST',
+        body: JSON.stringify({ name: 'Reporter', mode: 'read_write', lifetime })
+      })
+    );
+    button('Done').click();
+    await vi.waitFor(() => expect(target.textContent).not.toContain('instance-secret'));
+    expect(target.textContent).toContain('Reporter');
+  }
+);
+
+it('limits a project Contributor to Read Only and accepts a positive custom lifetime', async () => {
+  await render(
+    { kind: 'project', slug: 'project-slug' },
+    {
+      admin: false,
+      permissions: { ...settings, can_edit_policy: false, can_issue_read_write: false }
+    }
+  );
+  expect(target.querySelector<HTMLOptionElement>('option[value="read_write"]')?.disabled).toBe(
+    true
+  );
+  expect(request).toHaveBeenNthCalledWith(
+    1,
+    '/api/public-api/settings/project?scope_id=project-slug',
+    expect.anything()
+  );
+  input('token_name', 'Monitor');
+  select('token_lifetime', 'custom');
+  input('token_custom_lifetime', '0');
+  expect(button('Issue token').disabled).toBe(true);
+  input('token_custom_lifetime', '61');
+  request.mockImplementationOnce(async () =>
+    Response.json({
+      token: { ...token, scope: 'project', scope_id: 'project-id' },
+      secret: 'project-secret'
+    })
+  );
+  button('Issue token').click();
+  await vi.waitFor(() => expect(target.textContent).toContain('project-secret'));
+  expect(request).toHaveBeenNthCalledWith(
+    3,
+    '/api/public-api/tokens/project?scope_id=project-slug',
+    expect.objectContaining({
+      method: 'POST',
+      body: JSON.stringify({
+        name: 'Monitor',
+        mode: 'read_only',
+        lifetime: { kind: 'seconds', seconds: 61 }
+      })
+    })
+  );
+});
+
+it('hides issuance for a Contributor without permission and keeps their revocation action', async () => {
+  await render(
+    { kind: 'team', id: 'team-id' },
+    {
+      admin: false,
+      permissions: {
+        ...settings,
+        can_edit_policy: false,
+        can_issue_read_only: false,
+        can_issue_read_write: false
+      },
+      tokens: [{ ...token, can_rotate: false }]
+    }
+  );
+  expect(target.querySelector('form')).toBeNull();
+  expect(button('Rotate').disabled).toBe(true);
+  expect(button('Revoke').disabled).toBe(false);
+});
+
+it('confirms rotation, clears the new secret on dismissal, then revokes the token', async () => {
+  await render({ kind: 'team', id: 'team-id' }, { tokens: [token] });
+  const confirm = vi.fn().mockReturnValueOnce(false).mockReturnValue(true);
+  vi.stubGlobal('confirm', confirm);
+  button('Rotate').click();
+  expect(confirm).toHaveBeenCalledOnce();
+  expect(request).toHaveBeenCalledTimes(2);
+
+  request.mockImplementationOnce(async () =>
+    Response.json({ token, secret: 'replacement-secret' })
+  );
+  button('Rotate').click();
+  await vi.waitFor(() => expect(target.textContent).toContain('replacement-secret'));
+  expect(request).toHaveBeenNthCalledWith(
+    3,
+    '/api/public-api/tokens/team/token-1/rotate?scope_id=team-id',
+    expect.objectContaining({ method: 'POST', body: '{"confirmed":true}' })
+  );
+  button('Done').click();
+  await vi.waitFor(() => expect(target.textContent).not.toContain('replacement-secret'));
+
+  request.mockImplementationOnce(async () => new Response(null, { status: 204 }));
+  request.mockImplementationOnce(async () =>
+    Response.json([
+      { ...token, revoked_at: '2026-12-06T01:00:00Z', can_revoke: false, can_rotate: false }
+    ])
+  );
+  button('Revoke').click();
+  await vi.waitFor(() => expect(target.textContent).toContain('Revoked'));
+  expect(request).toHaveBeenNthCalledWith(
+    4,
+    '/api/public-api/tokens/team/token-1?scope_id=team-id',
+    expect.objectContaining({ method: 'DELETE' })
+  );
+  expect(target.textContent).not.toContain('replacement-secret');
+});
+
+it('leaves the issue controls disabled and skips token lifecycle requests when unavailable', async () => {
+  await render({ kind: 'instance' }, { permissions: { ...settings, enabled: false } });
+  expect(target.textContent).toContain('API Tokens');
+  expect(button('Issue token').disabled).toBe(true);
+  expect(target.querySelector<HTMLInputElement>('input[name="token_name"]')?.disabled).toBe(true);
+  expect(request).toHaveBeenCalledTimes(1);
+});

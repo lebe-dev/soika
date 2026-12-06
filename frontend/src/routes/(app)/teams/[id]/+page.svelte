@@ -19,6 +19,7 @@
   import * as DropdownMenu from '$lib/components/ui/dropdown-menu';
   import { toast } from '$lib/components/ui/sonner';
   import CopyField from '$lib/components/copy-field.svelte';
+  import ApiTokens from '$lib/components/api-tokens.svelte';
   import { formatRelative } from '$lib/format';
   import Pencil from '@lucide/svelte/icons/pencil';
   import Trash2 from '@lucide/svelte/icons/trash-2';
@@ -545,6 +546,9 @@
       {/if}
     </Card.Content>
   </Card.Root>
+  {#key team.id}
+    <ApiTokens scope={{ kind: 'team', id: team.id }} admin={canManageTeam} />
+  {/key}
 </div>
 
 <!-- Rename dialog (admin) -->
