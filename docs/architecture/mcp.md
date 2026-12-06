@@ -22,7 +22,8 @@ When enabled, `/api/mcp` and `/api/v1` share bearer authentication middleware.
 
 - The token is read from a single `Authorization: Bearer` header.
 - `state.public_api_tokens.authenticate` resolves it to an
-  `ApiTokenPrincipal` with scope and mode, rechecking expiry and revision.
+  `ApiTokenPrincipal` with scope and permissions. Authentication rechecks
+  expiry and revision.
 - The middleware removes the `Authorization` and `Cookie` headers before the
   request reaches the tool layer and inserts the principal into the request
   extensions.
@@ -36,22 +37,13 @@ non-browser clients.
 
 ## Tool catalog
 
-`src/api/mcp/catalog.rs` is the source of truth. Each operation has a stable
-tool name, an HTTP method and v1 path, a description, minimum scope, and a list
-of conditions. Two operation sets exist:
+`src/api/mcp/catalog.rs` maps each tool to a public API operation. Each entry
+has a stable tool name, an HTTP method and v1 path, a description, and call
+conditions. Reads and writes use the corresponding shared public v1 operations.
 
-- reads map to the shared public v1 read operations;
-- writes map to the shared public v1 write operations.
-
-`tools/list` returns every operation permitted by the token plus
-`get_permissions`. Reads are available in both modes. Writes require
-`read_write`. A minimum scope is also required:
-
-| Scope | Available operations |
-| --- | --- |
-| Project | Project reads and issue triage, project rename |
-| Team | Team, member, and project reads, plus project and membership writes |
-| Instance | Every read and write, including team creation and user provisioning |
+`src/api/public_v1/access.rs` defines the required permission and scope for
+each operation. `tools/list` returns every operation permitted by those
+requirements plus `get_permissions`.
 
 The list is static per token. A supplied cursor is rejected with JSON-RPC error
 `-32602` because the catalog fits in one response.
@@ -72,10 +64,10 @@ call returns `{}`, matching HTTP 204. Expected operation failures become tool
 results with `isError: true` and a safe message; unexpected faults are logged
 and reported as an internal server error.
 
-Authorization is not decided by the catalog alone. Each call checks the current
-target and its parents, including project ownership, team membership, disabled
-projects, YAML-managed resources, and protected privileges. A tool list fetched
-earlier can therefore return a permission error at call time.
+Each shared operation checks the required permission, the current target, and
+its parents. These checks cover project ownership, team membership, disabled
+projects, YAML-managed resources, and protected privileges. A discovered tool
+can return a permission error when a call fails one of these checks.
 
 ## Permission discovery
 
@@ -85,18 +77,19 @@ It returns `structuredContent` with:
 | Field | Value |
 | --- | --- |
 | `scope` | `instance`, `team`, or `project` |
-| `scope_id` | Team or project UUID; omitted for an instance token |
-| `mode` | `read_only` or `read_write` |
+| `scope_id` | Team or project UUID. Omitted for an instance token. |
+| `mode` | `read_write` if the token has any write permission. Otherwise, `read_only`. |
+| `permissions` | The token's exact permission IDs |
 | `operations` | Permitted operations, each with `tool`, `method`, `path`, and `conditions` |
 
 Conditions describe checks that still apply at call time, such as the current
 project or team, an issue parent check, or a protected privilege. The same
-scope and mode rules drive `tools/list` and the permission report.
+scope and permission checks drive `tools/list` and the permission report.
 
 ## Testing
 
 Integration tests check that every public v1 operation has a matching MCP tool,
-that scope and mode filtering matches the public API, and that authorization and
+that scope and permission filtering matches the public API, and that authorization and
 side effects agree across both interfaces. The transport tests cover protocol
 discovery, disabled and missing authentication, token expiry and revocation,
 and invalid `Host` and `Origin` headers.

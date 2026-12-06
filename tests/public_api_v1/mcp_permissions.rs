@@ -39,7 +39,7 @@ fn expected_operations(scope: TokenScope, mode: TokenMode) -> Vec<&'static str> 
 }
 
 #[tokio::test]
-async fn mcp_discovery_and_permissions_follow_all_token_scopes_and_modes() {
+async fn mcp_discovery_and_permissions_preserve_access_for_all_scope_and_mode_presets() {
     let fixture = Fixture::new().await;
     let team = fixture.team("team").await;
     let project = fixture.project(team, "project").await.id;
@@ -84,7 +84,12 @@ async fn mcp_discovery_and_permissions_follow_all_token_scopes_and_modes() {
             );
             assert_eq!(
                 result.as_object().unwrap().len(),
-                if scope_id.is_some() { 4 } else { 3 }
+                if scope_id.is_some() { 5 } else { 4 }
+            );
+            assert!(
+                result["permissions"]
+                    .as_array()
+                    .is_some_and(|grants| !grants.is_empty())
             );
             let operations = result["operations"].as_array().unwrap();
             let mut operation_names: Vec<_> = operations
@@ -127,7 +132,7 @@ async fn mcp_discovery_and_permissions_follow_all_token_scopes_and_modes() {
 }
 
 #[tokio::test]
-async fn mcp_rejects_unauthenticated_requests_and_direct_calls_outside_scope_or_mode() {
+async fn mcp_rejects_unauthenticated_requests_and_direct_calls_outside_scope_or_permissions() {
     let fixture = Fixture::new().await;
     let team = fixture.team("team").await;
     let project = fixture.project(team, "project").await;

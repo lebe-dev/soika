@@ -1,10 +1,11 @@
-use axum::Json;
 use axum::body::{Body, Bytes};
-use axum::extract::{FromRequest, FromRequestParts, Request, State};
-use axum::http::{StatusCode, request::Parts};
+use axum::extract::{FromRequest, Request, State};
+use axum::http::StatusCode;
 use axum::response::Response;
+use axum::{Extension, Json};
 use serde::{Deserialize, de::DeserializeOwned};
 
+use super::access::WriteOperation;
 use super::views::{IssueView, MemberView, ProjectView, TeamView, UserView};
 use super::{ApiError, ApiPath, owning_team, scoped_project, scoped_team, validate_text};
 use crate::api::issues::{MuteRequest, notify_manual_reopen};
@@ -15,31 +16,12 @@ use crate::auth::handlers::{normalize_email, require_email_login, validate_passw
 use crate::config_sync::require_ui_management;
 use crate::domain::config_file::ManagementSource;
 use crate::domain::{
-    ApiTokenPrincipal, AuthProvider, Id, InstanceRole, TeamRole, TokenMode, TokenScope, User,
-    UserStatus, normalize_display_name, slugify,
+    ApiTokenPrincipal, AuthProvider, Id, InstanceRole, TeamRole, TokenScope, User, UserStatus,
+    normalize_display_name, slugify,
 };
 use crate::error::{Error, Result};
 use crate::ports::{IssueTriage, NewProject, NewUser};
 use crate::state::AppState;
-
-pub(super) struct ReadWriteToken(ApiTokenPrincipal);
-
-impl FromRequestParts<AppState> for ReadWriteToken {
-    type Rejection = ApiError;
-
-    async fn from_request_parts(
-        parts: &mut Parts,
-        _: &AppState,
-    ) -> std::result::Result<Self, ApiError> {
-        let principal = parts
-            .extensions
-            .get::<ApiTokenPrincipal>()
-            .copied()
-            .ok_or_else(|| Error::internal("public API principal missing"))?;
-        require_read_write(principal)?;
-        Ok(Self(principal))
-    }
-}
 
 pub(super) struct ApiJson<T>(T);
 
@@ -61,27 +43,6 @@ impl<T: DeserializeOwned> FromRequest<AppState> for ApiJson<T> {
                 json_error(status, "invalid JSON request body")
             })
     }
-}
-
-fn require_read_write(principal: ApiTokenPrincipal) -> Result<()> {
-    if principal.mode != TokenMode::ReadWrite {
-        return Err(Error::Forbidden("read-write token required".into()));
-    }
-    Ok(())
-}
-
-fn require_instance(principal: ApiTokenPrincipal) -> Result<()> {
-    if principal.scope != TokenScope::Instance {
-        return Err(Error::Forbidden("instance scope required".into()));
-    }
-    Ok(())
-}
-
-fn require_team_scope(principal: ApiTokenPrincipal) -> Result<()> {
-    if matches!(principal.scope, TokenScope::Project(_)) {
-        return Err(Error::Forbidden("team or instance scope required".into()));
-    }
-    Ok(())
 }
 
 fn project_name(name: &str) -> Result<&str> {
@@ -115,7 +76,7 @@ pub(in crate::api) struct CreateUserRequest {
 }
 
 pub(super) async fn create_user(
-    ReadWriteToken(principal): ReadWriteToken,
+    Extension(principal): Extension<ApiTokenPrincipal>,
     State(state): State<AppState>,
     ApiJson(body): ApiJson<CreateUserRequest>,
 ) -> std::result::Result<(StatusCode, Json<UserView>), ApiError> {
@@ -128,8 +89,7 @@ pub(in crate::api) async fn create_user_operation(
     principal: ApiTokenPrincipal,
     body: CreateUserRequest,
 ) -> Result<UserView> {
-    require_read_write(principal)?;
-    require_instance(principal)?;
+    WriteOperation::CreateUser.access().require(principal)?;
     let email = normalize_email(&body.email)?;
     if state.config.admin_users.contains(&email) {
         return Err(Error::Forbidden(
@@ -188,7 +148,7 @@ pub(in crate::api) async fn create_user_operation(
 }
 
 pub(super) async fn create_team(
-    ReadWriteToken(principal): ReadWriteToken,
+    Extension(principal): Extension<ApiTokenPrincipal>,
     State(state): State<AppState>,
     ApiJson(body): ApiJson<NameRequest>,
 ) -> std::result::Result<(StatusCode, Json<TeamView>), ApiError> {
@@ -201,8 +161,7 @@ pub(in crate::api) async fn create_team_operation(
     principal: ApiTokenPrincipal,
     body: NameRequest,
 ) -> Result<TeamView> {
-    require_read_write(principal)?;
-    require_instance(principal)?;
+    WriteOperation::CreateTeam.access().require(principal)?;
     require_ui_management(state, true)?;
     validate_text(&body.name)?;
     let team = state.teams.create(validate_team_name(&body.name)?).await?;
@@ -211,7 +170,7 @@ pub(in crate::api) async fn create_team_operation(
 }
 
 pub(super) async fn create_project(
-    ReadWriteToken(principal): ReadWriteToken,
+    Extension(principal): Extension<ApiTokenPrincipal>,
     State(state): State<AppState>,
     ApiPath(team_id): ApiPath<Id>,
     ApiJson(body): ApiJson<CreateProjectRequest>,
@@ -226,8 +185,7 @@ pub(in crate::api) async fn create_project_operation(
     team_id: Id,
     body: CreateProjectRequest,
 ) -> Result<ProjectView> {
-    require_read_write(principal)?;
-    require_team_scope(principal)?;
+    WriteOperation::CreateProject.access().require(principal)?;
     let team = scoped_team(state, principal, team_id).await?;
     require_ui_management(state, false)?;
     let name = project_name(&body.name)?;
@@ -254,7 +212,7 @@ pub(in crate::api) async fn create_project_operation(
 }
 
 pub(super) async fn rename_project(
-    ReadWriteToken(principal): ReadWriteToken,
+    Extension(principal): Extension<ApiTokenPrincipal>,
     State(state): State<AppState>,
     ApiPath(project_id): ApiPath<Id>,
     ApiJson(body): ApiJson<NameRequest>,
@@ -270,7 +228,7 @@ pub(in crate::api) async fn rename_project_operation(
     project_id: Id,
     body: NameRequest,
 ) -> Result<ProjectView> {
-    require_read_write(principal)?;
+    WriteOperation::RenameProject.access().require(principal)?;
     let project = scoped_project(state, principal, project_id).await?;
     require_ui_management(state, false)?;
     let project = state
@@ -286,7 +244,7 @@ pub(in crate::api) async fn rename_project_operation(
 }
 
 pub(super) async fn resolve(
-    ReadWriteToken(principal): ReadWriteToken,
+    Extension(principal): Extension<ApiTokenPrincipal>,
     State(state): State<AppState>,
     ApiPath((project_id, issue_id)): ApiPath<(Id, Id)>,
 ) -> std::result::Result<Json<IssueView>, ApiError> {
@@ -303,7 +261,7 @@ pub(super) async fn resolve(
 }
 
 pub(super) async fn unresolve(
-    ReadWriteToken(principal): ReadWriteToken,
+    Extension(principal): Extension<ApiTokenPrincipal>,
     State(state): State<AppState>,
     ApiPath((project_id, issue_id)): ApiPath<(Id, Id)>,
 ) -> std::result::Result<Json<IssueView>, ApiError> {
@@ -350,7 +308,7 @@ impl FromRequest<AppState> for OptionalMuteBody {
 }
 
 pub(super) async fn mute(
-    ReadWriteToken(principal): ReadWriteToken,
+    Extension(principal): Extension<ApiTokenPrincipal>,
     State(state): State<AppState>,
     ApiPath((project_id, issue_id)): ApiPath<(Id, Id)>,
     OptionalMuteBody(body): OptionalMuteBody,
@@ -367,7 +325,7 @@ pub(in crate::api) async fn mute_operation(
     issue_id: Id,
     body: PublicMuteRequest,
 ) -> Result<IssueView> {
-    require_read_write(principal)?;
+    WriteOperation::MuteIssue.access().require(principal)?;
     let request = MuteRequest {
         duration_seconds: body.duration_seconds,
         events: body.events,
@@ -393,7 +351,12 @@ pub(in crate::api) async fn triage(
     issue_id: Id,
     change: IssueTriage,
 ) -> Result<IssueView> {
-    require_read_write(principal)?;
+    let operation = match change {
+        IssueTriage::Resolve => WriteOperation::ResolveIssue,
+        IssueTriage::Unresolve => WriteOperation::UnresolveIssue,
+        IssueTriage::Mute(_) => WriteOperation::MuteIssue,
+    };
+    operation.access().require(principal)?;
     if let TokenScope::Project(id) = principal.scope
         && id != project_id
     {
@@ -429,7 +392,7 @@ pub(in crate::api) struct ContributorRequest {
 }
 
 pub(super) async fn add_contributor(
-    ReadWriteToken(principal): ReadWriteToken,
+    Extension(principal): Extension<ApiTokenPrincipal>,
     State(state): State<AppState>,
     ApiPath(team_id): ApiPath<Id>,
     ApiJson(body): ApiJson<ContributorRequest>,
@@ -450,7 +413,7 @@ pub(in crate::api) async fn add_contributor_operation(
 }
 
 pub(super) async fn remove_contributor(
-    ReadWriteToken(principal): ReadWriteToken,
+    Extension(principal): Extension<ApiTokenPrincipal>,
     State(state): State<AppState>,
     ApiPath((team_id, user_id)): ApiPath<(Id, Id)>,
 ) -> std::result::Result<StatusCode, ApiError> {
@@ -475,8 +438,12 @@ async fn change_contributor(
     user_id: Id,
     present: bool,
 ) -> Result<User> {
-    require_read_write(principal)?;
-    require_team_scope(principal)?;
+    let operation = if present {
+        WriteOperation::AddContributor
+    } else {
+        WriteOperation::RemoveContributor
+    };
+    operation.access().require(principal)?;
     let team = scoped_team(state, principal, team_id).await?;
     require_ui_management(state, true)?;
     let user = state

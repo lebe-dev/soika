@@ -6,8 +6,9 @@ each request. Token management uses session authentication and CSRF protection
 through the embedded UI. Ingestion keeps its separate DSN authentication and
 CORS rules.
 
-Successful bearer authentication yields a token ID, a scope, and a mode. A
-team scope follows current project ownership. The public handlers verify the
+Successful bearer authentication yields a token ID, a scope, and permission IDs.
+Each operation checks its required permission and scope before accessing a
+resource. A team scope follows current project ownership. The public handlers verify the
 relationship between the project, issue, and event before returning a nested
 resource. The database applies scope filters before selecting a page. Directory
 and membership pages select only the fields in the response. Event lists select
@@ -25,11 +26,12 @@ manages teams, the creation transaction checks for team Admin grants.
 Deployment settings independently control project ownership and team ownership.
 
 The token service uses repository ports with SQLite and PostgreSQL adapters.
-Both backends record the scope, mode, issuer, expiry, revision, and salted
+Both backends record the scope, permissions, issuer, expiry, revision, and salted
 Argon2id secret hash. The service authenticates by random lookup ID. It bounds
 queued and concurrent hashing, and rechecks expiry and revision after
-verification. Rotation updates the hash and revision atomically and preserves
-expiry. Revocation removes the stored hash, and resource deletion removes its
+verification. Rotation checks the stored grants against the current issuance
+policy. It updates the hash and revision atomically and preserves the permissions
+and expiry. Revocation removes the stored hash, and resource deletion removes its
 scoped tokens.
 
 The instance, team, and project issuance rules constrain creation and rotation.

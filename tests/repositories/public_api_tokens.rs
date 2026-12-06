@@ -1,9 +1,150 @@
 use chrono::{TimeDelta, TimeZone, Utc};
 use soika::adapters::{postgres::PgApiTokenRepository, sqlite::SqliteApiTokenRepository};
-use soika::{DbPool, build_state};
+use soika::{DbPool, MIGRATOR, PG_MIGRATOR, build_state};
 use std::cell::Cell;
 
 use crate::fixtures::*;
+
+#[tokio::test]
+async fn migration_preserves_token_credentials_and_permissions_for_every_scope() {
+    let pool = crate::common::unmigrated_test_db().await;
+    match &pool {
+        DbPool::Sqlite(pool) => MIGRATOR.run_to(31, pool).await.unwrap(),
+        DbPool::Postgres(pool) => PG_MIGRATOR.run_to(31, pool).await.unwrap(),
+    }
+
+    let state = build_state(pool.clone(), test_config()).unwrap();
+    let issuer = insert_user(&state, "issuer@example.com").await;
+    let team = insert_team(&state, "team").await;
+    let project = insert_project(&state, team, "project", "dsn").await;
+    let secret = "A".repeat(43);
+    let secret_hash = soika::auth::hash_password(&secret).unwrap();
+    let now = Utc.with_ymd_and_hms(2026, 12, 1, 0, 0, 0).unwrap();
+    let expires_at = now + TimeDelta::days(7);
+    let mut seeded = Vec::new();
+
+    for scope in [
+        TokenScope::Project(project),
+        TokenScope::Team(team),
+        TokenScope::Instance,
+    ] {
+        for (mode, revoked) in [
+            ("read_only", false),
+            ("read_write", false),
+            ("read_write", true),
+        ] {
+            let id = Id::new_v4();
+            let team_id = match scope {
+                TokenScope::Team(id) => Some(id),
+                _ => None,
+            };
+            let project_id = match scope {
+                TokenScope::Project(id) => Some(id),
+                _ => None,
+            };
+            match &pool {
+                DbPool::Sqlite(pool) => {
+                    sqlx::query(
+                        "INSERT INTO public_api_tokens
+                            (id, team_id, project_id, mode, name, issuer_id, created_at,
+                             expires_at, revoked_at, revision, secret_hash)
+                         VALUES (?, ?, ?, ?, 'Legacy', ?, ?, ?, ?, 4, ?)",
+                    )
+                    .bind(id.to_string())
+                    .bind(team_id.map(|id| id.to_string()))
+                    .bind(project_id.map(|id| id.to_string()))
+                    .bind(mode)
+                    .bind(issuer.to_string())
+                    .bind(now.timestamp_micros())
+                    .bind(expires_at.timestamp_micros())
+                    .bind(revoked.then_some(now.timestamp_micros()))
+                    .bind((!revoked).then_some(&secret_hash))
+                    .execute(pool)
+                    .await
+                    .unwrap();
+                }
+                DbPool::Postgres(pool) => {
+                    sqlx::query(
+                        "INSERT INTO public_api_tokens
+                            (id, team_id, project_id, mode, name, issuer_id, created_at,
+                             expires_at, revoked_at, revision, secret_hash)
+                         VALUES ($1, $2, $3, $4, 'Legacy', $5, $6, $7, $8, 4, $9)",
+                    )
+                    .bind(id)
+                    .bind(team_id)
+                    .bind(project_id)
+                    .bind(mode)
+                    .bind(issuer)
+                    .bind(now)
+                    .bind(expires_at)
+                    .bind(revoked.then_some(now))
+                    .bind((!revoked).then_some(&secret_hash))
+                    .execute(pool)
+                    .await
+                    .unwrap();
+                }
+            }
+            seeded.push((id, scope, mode, revoked));
+        }
+    }
+
+    pool.migrate().await.unwrap();
+
+    for (id, scope, mode, revoked) in seeded {
+        let token = state.public_api_tokens.find(id).await.unwrap().unwrap();
+        let mut expected = vec![
+            TokenPermission::ProjectsRead,
+            TokenPermission::IssuesRead,
+            TokenPermission::EventsRead,
+        ];
+        if !matches!(scope, TokenScope::Project(_)) {
+            expected.extend([TokenPermission::TeamsRead, TokenPermission::TeamMembersRead]);
+        }
+        if scope == TokenScope::Instance {
+            expected.push(TokenPermission::UsersRead);
+        }
+        if mode == "read_write" {
+            expected.extend([
+                TokenPermission::IssuesResolve,
+                TokenPermission::IssuesUnresolve,
+                TokenPermission::IssuesMute,
+                TokenPermission::ProjectsRename,
+            ]);
+            if !matches!(scope, TokenScope::Project(_)) {
+                expected.extend([
+                    TokenPermission::ProjectsCreate,
+                    TokenPermission::TeamMembersAdd,
+                    TokenPermission::TeamMembersRemove,
+                ]);
+            }
+            if scope == TokenScope::Instance {
+                expected.extend([TokenPermission::TeamsCreate, TokenPermission::UsersCreate]);
+            }
+        }
+        assert_eq!(token.permissions, expected.into_iter().collect());
+        assert_eq!(token.scope, scope);
+        assert_eq!(token.issuer_id, Some(issuer));
+        assert_eq!(token.created_at, now);
+        assert_eq!(token.expires_at, Some(expires_at));
+        assert_eq!(token.revoked_at, revoked.then_some(now));
+        assert_eq!(token.revision, 4);
+
+        let bearer = format!("soika_{}.{secret}", id.simple());
+        let principal = state
+            .public_api_tokens
+            .authenticate(&bearer, || now)
+            .await
+            .unwrap();
+        if revoked {
+            assert!(principal.is_none());
+        } else {
+            let principal = principal.unwrap();
+            assert_eq!(principal.id, id);
+            assert_eq!(principal.scope, scope);
+            assert_eq!(principal.permissions, token.permissions);
+        }
+    }
+}
 
 #[tokio::test]
 async fn issuance_persists_only_salted_argon2id_hashes() {
@@ -187,7 +328,7 @@ async fn exactly_one_rotation_from_the_same_revision_succeeds() {
     assert_ne!(winner.secret, issued.secret);
     assert_eq!(winner.token.id, issued.token.id);
     assert_eq!(winner.token.scope, issued.token.scope);
-    assert_eq!(winner.token.mode, issued.token.mode);
+    assert_eq!(winner.token.permissions, issued.token.permissions);
     assert_eq!(winner.token.expires_at, issued.token.expires_at);
     assert_eq!(winner.token.revision, issued.token.revision + 1);
     assert!(

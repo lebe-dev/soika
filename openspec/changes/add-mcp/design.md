@@ -28,6 +28,20 @@ Return the token scope, mode, and scoped resource ID in `get_permissions`. List 
 
 Use the same scope and mode rules for `tools/list` and `get_permissions`. Include `get_permissions` in discovery for every valid token. Apply current resource checks to direct calls and calls from stale tool lists.
 
+### Explain who can issue API tokens
+
+In the shared API Tokens panel, title the policy section **API token issuance**. Introduce it with "These rules control who can issue or rotate tokens for the public API and MCP. Active tokens keep working when the rules change."
+
+| Setting | Scope | Description |
+| --- | --- | --- |
+| Read Only tokens for administrators | All | Choose whether administrators can issue tokens that let integrations view data. |
+| Read-Write tokens for administrators | All | Choose whether administrators can issue tokens that let integrations view data and make changes, such as updating issue status. |
+| Read Only tokens for contributors | Instance | Choose whether teams and projects can let contributors issue Read Only tokens. Blocking this here blocks it for all teams and projects. |
+| Read Only tokens for contributors | Team | Choose whether contributors can issue Read Only tokens for this team. |
+| Read Only tokens for contributors | Project | Choose whether contributors can issue Read Only tokens for this project. |
+
+Show the description under the label and keep the effective status visible. Include both the description and the status in `aria-describedby` when a select is present. Keep the text visible in read-only views and preserve the existing managed-configuration banner behavior. Use matching terms in the English and Russian token issuance controls.
+
 ## Risks and trade-offs
 
 - REST and MCP can diverge as v1 grows. Maintain an explicit route-to-tool inventory and test that each v1 operation has an MCP tool.
@@ -39,3 +53,5 @@ Use the same scope and mode rules for `tools/list` and `get_permissions`. Includ
 Set `PUBLIC_API_ENABLED=true` and `MCP_ENABLED=true` and restart Soika to enable MCP. `MCP_ENABLED` defaults to `false` and controls `/api/mcp` only. Disabling `PUBLIC_API_ENABLED` suspends both interfaces. Both flags preserve existing tokens and their expiry. The change requires no database migration.
 
 The admin settings report MCP availability from the same deployment settings as the endpoint. Keep the status visible when either flag is off. Show which prerequisites the deployment configuration disables.
+
+Place the MCP card immediately after API Tokens in the instance admin's Service settings. When MCP is available, display the absolute `/api/mcp` endpoint URL using the configured `BASE_URL`. Tell administrators to select Streamable HTTP and send `Authorization: Bearer <token>` with an active API token from API Tokens on each request.

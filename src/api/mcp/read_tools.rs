@@ -1,8 +1,8 @@
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
-use super::catalog::ReadOperation;
 use super::tools::{decode, encode, invalid_arguments};
+use crate::api::public_v1::access::ReadOperation;
 use crate::api::public_v1::read_operations::{
     self, DEFAULT_LIMIT, IssueQuery, MAX_LIMIT, PageQuery,
 };

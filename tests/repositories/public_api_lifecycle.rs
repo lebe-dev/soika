@@ -64,8 +64,8 @@ async fn read_json(response: Response, status: StatusCode) -> Value {
     serde_json::from_slice(&body).unwrap()
 }
 
-fn create_request(name: &str, mode: &str) -> Value {
-    json!({ "name": name, "mode": mode, "lifetime": { "kind": "never" } })
+fn create_request(name: &str, permissions: &[&str]) -> Value {
+    json!({ "name": name, "permissions": permissions, "lifetime": { "kind": "never" } })
 }
 
 fn enabled_app(state: &mut AppState) -> Router {
@@ -102,6 +102,11 @@ async fn disabled_lifecycle_returns_json_404_before_csrf_and_session_checks() {
     let settings = read_json(res, StatusCode::OK).await;
     assert_eq!(settings["enabled"], false);
     assert_eq!(settings["policy_source"], "ui");
+    assert!(
+        settings["available_permissions"]
+            .as_array()
+            .is_some_and(|permissions| !permissions.is_empty())
+    );
 }
 
 #[tokio::test]
@@ -125,18 +130,18 @@ async fn issuing_rotating_and_revoking_use_session_csrf_and_one_time_secrets() {
             Method::POST,
             TOKENS,
             &headers,
-            Some(create_request("Invalid origin", "read_only")),
+            Some(create_request("Invalid origin", &["issues:read"])),
         )
         .await;
         assert_eq!(res.status(), StatusCode::FORBIDDEN);
     }
     let res = send(&app, Method::POST, TOKENS, &headers, Some(json!({
-        "name": "Invalid duration", "mode": "read_only", "lifetime": { "kind": "seconds", "seconds": 0 }
+        "name": "Invalid duration", "permissions": ["issues:read"], "lifetime": { "kind": "seconds", "seconds": 0 }
     }))).await;
     assert_eq!(res.status(), StatusCode::BAD_REQUEST);
 
     let res = send(&app, Method::POST, TOKENS, &headers, Some(json!({
-        "name": "Integration", "mode": "read_write", "lifetime": { "kind": "seconds", "seconds": 604800 }
+        "name": "Integration", "permissions": ["issues:resolve"], "lifetime": { "kind": "seconds", "seconds": 604800 }
     }))).await;
     assert!(
         res.headers()[header::CACHE_CONTROL]
@@ -151,6 +156,7 @@ async fn issuing_rotating_and_revoking_use_session_csrf_and_one_time_secrets() {
     let expiry = &token["expires_at"];
     assert!(expiry.is_string());
     assert_eq!(token["issuer_id"], actor.to_string());
+    assert_eq!(token["permissions"], json!(["issues:resolve"]));
     assert_eq!(token["can_rotate"], true);
     assert_eq!(token["can_revoke"], true);
     assert!(
@@ -290,10 +296,19 @@ async fn yaml_policy_is_readable_but_locked_and_still_allows_eligible_issuance()
         Method::POST,
         TOKENS,
         &headers,
-        Some(create_request("YAML authorized", "read_only")),
+        Some(create_request("YAML authorized", &["projects:read"])),
     )
     .await;
     assert_eq!(res.status(), StatusCode::CREATED);
+    let res = send(
+        &app,
+        Method::POST,
+        TOKENS,
+        &headers,
+        Some(create_request("YAML denied", &["issues:resolve"])),
+    )
+    .await;
+    assert_eq!(res.status(), StatusCode::FORBIDDEN);
 }
 
 #[tokio::test]
@@ -306,7 +321,19 @@ async fn project_lifecycle_accepts_the_spa_slug_and_keeps_the_stored_scope_id() 
     let headers = same_origin(&manager);
     let settings = "/api/public-api/settings/project?scope_id=platform-api";
     let meta = send(&app, Method::GET, settings, &headers, None).await;
-    assert_eq!(meta.status(), StatusCode::OK);
+    let meta = read_json(meta, StatusCode::OK).await;
+    assert!(
+        meta["available_permissions"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("issues:resolve"))
+    );
+    assert!(
+        !meta["available_permissions"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("users:create"))
+    );
 
     let url = "/api/public-api/tokens/project?scope_id=platform-api";
     let res = send(
@@ -314,7 +341,7 @@ async fn project_lifecycle_accepts_the_spa_slug_and_keeps_the_stored_scope_id() 
         Method::POST,
         url,
         &headers,
-        Some(create_request("Project", "read_only")),
+        Some(create_request("Project", &["issues:read"])),
     )
     .await;
     let token = read_json(res, StatusCode::CREATED).await["token"].clone();
@@ -350,7 +377,7 @@ async fn contributors_can_manage_only_their_own_tokens_with_current_scope_access
         Method::POST,
         &tokens,
         &contributor_headers,
-        Some(create_request("Denied", "read_only")),
+        Some(create_request("Denied", &["issues:read"])),
     )
     .await;
     assert_eq!(res.status(), StatusCode::FORBIDDEN);
@@ -369,7 +396,7 @@ async fn contributors_can_manage_only_their_own_tokens_with_current_scope_access
         Method::POST,
         &tokens,
         &contributor_headers,
-        Some(create_request("Denied", "read_write")),
+        Some(create_request("Denied", &["issues:resolve"])),
     )
     .await;
     assert_eq!(res.status(), StatusCode::FORBIDDEN);
@@ -379,17 +406,20 @@ async fn contributors_can_manage_only_their_own_tokens_with_current_scope_access
         Method::POST,
         &tokens,
         &contributor_headers,
-        Some(create_request("Contributor", "read_only")),
+        Some(create_request("Contributor", &["issues:read"])),
     )
     .await;
-    let mine = read_json(res, StatusCode::CREATED).await["token"].clone();
+    let issued = read_json(res, StatusCode::CREATED).await;
+    let secret = issued["secret"].as_str().unwrap();
+    let mine = issued["token"].clone();
+    assert_eq!(mine["permissions"], json!(["issues:read"]));
     assert_eq!(mine["expires_at"], Value::Null);
     let res = send(
         &app,
         Method::POST,
         &tokens,
         &admin_headers,
-        Some(create_request("Manager", "read_only")),
+        Some(create_request("Manager", &["projects:read"])),
     )
     .await;
     let theirs = read_json(res, StatusCode::CREATED).await["token"].clone();
@@ -445,6 +475,14 @@ async fn contributors_can_manage_only_their_own_tokens_with_current_scope_access
         .await;
         assert_eq!(res.status(), StatusCode::FORBIDDEN);
     }
+    assert!(
+        state
+            .public_api_tokens
+            .authenticate(secret, || state.clock.now())
+            .await
+            .unwrap()
+            .is_some()
+    );
     let res = send(&app, Method::DELETE, &my_route, &contributor_headers, None).await;
     assert_eq!(res.status(), StatusCode::NO_CONTENT);
     let res = send(&app, Method::DELETE, &their_route, &admin_headers, None).await;
@@ -457,4 +495,72 @@ async fn contributors_can_manage_only_their_own_tokens_with_current_scope_access
         .unwrap();
     let res = send(&app, Method::GET, &tokens, &contributor_headers, None).await;
     assert_eq!(res.status(), StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn issuance_rejects_invalid_grants_and_checks_policy_for_the_whole_set() {
+    let mut state = test_db().await;
+    let (_, cookie) = manager_session(&state).await;
+    let team = insert_team(&state, "Platform").await;
+    insert_project(&state, team, "platform-api", "dsn").await;
+    let app = enabled_app(&mut state);
+    let headers = same_origin(&cookie);
+    let tokens = "/api/public-api/tokens/project?scope_id=platform-api";
+
+    for (permissions, status) in [
+        (&[] as &[&str], StatusCode::BAD_REQUEST),
+        (&["issues:unknown"][..], StatusCode::UNPROCESSABLE_ENTITY),
+        (&["users:create"][..], StatusCode::BAD_REQUEST),
+    ] {
+        let response = send(
+            &app,
+            Method::POST,
+            tokens,
+            &headers,
+            Some(create_request("Invalid", permissions)),
+        )
+        .await;
+        assert_eq!(response.status(), status);
+    }
+    let response = send(&app, Method::GET, tokens, &headers, None).await;
+    assert_eq!(read_json(response, StatusCode::OK).await, json!([]));
+
+    let settings = "/api/public-api/settings/project?scope_id=platform-api";
+    let response = send(
+        &app,
+        Method::PUT,
+        settings,
+        &headers,
+        Some(json!({"admin_read_only": false})),
+    )
+    .await;
+    let metadata = read_json(response, StatusCode::OK).await;
+    assert_eq!(metadata["can_issue_read_only"], false);
+    assert_eq!(metadata["can_issue_read_write"], true);
+    let available = metadata["available_permissions"].as_array().unwrap();
+    assert!(available.contains(&json!("issues:read")));
+    assert!(available.contains(&json!("issues:resolve")));
+
+    let response = send(
+        &app,
+        Method::POST,
+        tokens,
+        &headers,
+        Some(create_request("Blocked", &["issues:read"])),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    let response = send(
+        &app,
+        Method::POST,
+        tokens,
+        &headers,
+        Some(create_request("Mixed", &["issues:read", "issues:resolve"])),
+    )
+    .await;
+    let issued = read_json(response, StatusCode::CREATED).await;
+    assert_eq!(
+        issued["token"]["permissions"],
+        json!(["issues:read", "issues:resolve"])
+    );
 }

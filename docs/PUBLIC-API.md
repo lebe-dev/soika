@@ -16,15 +16,17 @@ display and correlation. Timestamps use RFC 3339 in UTC.
 
 ## Token access
 
-Each token has one scope and one mode. Read Only tokens can call the read
-routes. Read-Write tokens can call the read routes and the writes allowed for
-their scope.
+Each token has one scope and a set of permissions. Every route requires the
+permission listed for that route and access to the target resource.
 
-| Scope | Reads | Read-Write access |
-| --- | --- | --- |
-| Project | One project and its issues and events | Triage issues and rename the project |
-| Team | One team, its members, and its current projects | Project writes, project creation in the team, and Contributor membership changes |
-| Instance | All teams and projects, and the user directory | Team and project writes, team creation, and ordinary user provisioning |
+| Scope | Resources |
+| --- | --- |
+| Project | One project and its issues and events |
+| Team | One team, its members, and its current projects |
+| Instance | All teams and projects, and the user directory |
+
+For example, grant `issues:resolve`, `issues:unresolve`, and `issues:mute` to
+issue a triage token. Issue reads require a separate `issues:read` grant.
 
 When a project moves teams, the former team's tokens lose access. Tokens for
 the new team gain access.
@@ -34,19 +36,22 @@ the new team gain access.
 Paths in the tables are relative to `/api/v1`. Every read route returns HTTP
 200 on success.
 
-| Method and path | Response |
-| --- | --- |
-| `GET /projects` | Page of projects in scope |
-| `GET /projects/{project_id}` | Project |
-| `GET /projects/{project_id}/issues` | Page of issues in the project |
-| `GET /projects/{project_id}/issues/{issue_id}` | Issue |
-| `GET /projects/{project_id}/issues/{issue_id}/events` | Page of event summaries for the issue |
-| `GET /projects/{project_id}/issues/{issue_id}/events/{event_id}` | Event with its full payload |
-| `GET /teams` | Page of teams in scope |
-| `GET /teams/{team_id}` | Team |
-| `GET /teams/{team_id}/members` | Page of team members |
-| `GET /teams/{team_id}/projects` | Page of projects owned by the team |
-| `GET /users` | Page of directory users. Requires an instance token. |
+| Method and path | Permission | Response |
+| --- | --- | --- |
+| `GET /projects` | `projects:read` | Page of projects in scope |
+| `GET /projects/{project_id}` | `projects:read` | Project |
+| `GET /projects/{project_id}/issues` | `issues:read` | Page of issues in the project |
+| `GET /projects/{project_id}/issues/{issue_id}` | `issues:read` | Issue |
+| `GET /projects/{project_id}/issues/{issue_id}/events` | `events:read` | Page of event summaries for the issue |
+| `GET /projects/{project_id}/issues/{issue_id}/events/{event_id}` | `events:read` | Event with its full payload |
+| `GET /teams` | `teams:read` | Page of teams in scope |
+| `GET /teams/{team_id}` | `teams:read` | Team |
+| `GET /teams/{team_id}/members` | `team_members:read` | Page of team members |
+| `GET /teams/{team_id}/projects` | `projects:read` | Page of projects owned by the team |
+| `GET /users` | `users:read` | Page of directory users |
+
+The team routes require team or instance scope. `GET /users` requires
+instance scope.
 
 ### Pagination and issue filters
 
@@ -89,17 +94,20 @@ when the corresponding mute mode is inactive.
 
 ## Write routes
 
-| Method and path | Request body | Success |
-| --- | --- | --- |
-| `PATCH /projects/{project_id}` | `name` | `200` project |
-| `POST /projects/{project_id}/issues/{issue_id}/resolve` | None | `200` resolved issue |
-| `POST /projects/{project_id}/issues/{issue_id}/unresolve` | None | `200` unresolved issue |
-| `POST /projects/{project_id}/issues/{issue_id}/mute` | See mute options below | `200` muted issue |
-| `POST /teams` | `name` | `201` team |
-| `POST /teams/{team_id}/projects` | `name`, optional `slug` | `201` project |
-| `POST /teams/{team_id}/members` | `user_id` | `200` Contributor membership |
-| `DELETE /teams/{team_id}/members/{user_id}` | None | `204`, empty body |
-| `POST /users` | `email`, `display_name`, and `password` for a local account | `201` directory user |
+| Method and path | Permission | Request body | Success |
+| --- | --- | --- | --- |
+| `PATCH /projects/{project_id}` | `projects:rename` | `name` | `200` project |
+| `POST /projects/{project_id}/issues/{issue_id}/resolve` | `issues:resolve` | None | `200` resolved issue |
+| `POST /projects/{project_id}/issues/{issue_id}/unresolve` | `issues:unresolve` | None | `200` unresolved issue |
+| `POST /projects/{project_id}/issues/{issue_id}/mute` | `issues:mute` | See mute options below | `200` muted issue |
+| `POST /teams` | `teams:create` | `name` | `201` team |
+| `POST /teams/{team_id}/projects` | `projects:create` | `name`, optional `slug` | `201` project |
+| `POST /teams/{team_id}/members` | `team_members:add` | `user_id` | `200` Contributor membership |
+| `DELETE /teams/{team_id}/members/{user_id}` | `team_members:remove` | None | `204`, empty body |
+| `POST /users` | `users:create` | `email`, `display_name`, and `password` for a local account | `201` directory user |
+
+Project creation and Contributor membership changes require team or instance
+scope. Team and user creation require instance scope.
 
 Names are strings. Soika trims whitespace and requires a nonempty result.
 Soika normalizes the optional project slug to lowercase ASCII words joined
@@ -118,7 +126,7 @@ Admin memberships and instance administrators, including `ADMIN_USERS`.
 
 ### User provisioning
 
-Use an instance Read-Write token to create a user with the Member role.
+Use an instance token with `users:create` to create a user with the Member role.
 Soika normalizes the email address and display name using the sign-up rules.
 Creation returns HTTP 409 for an existing email and preserves that account.
 Emails covered by `ADMIN_USERS` or a YAML team Admin grant return HTTP 403.
@@ -153,7 +161,7 @@ before JSON parsing can return a plain HTTP error.
 | --- | --- |
 | `400 Bad Request` | Invalid ID, query, or body, or a field failed validation |
 | `401 Unauthorized` | Missing, invalid, expired, or revoked token. The response includes `WWW-Authenticate: Bearer`. |
-| `403 Forbidden` | The operation requires a different scope or mode, configuration blocks the write, or the account or membership is protected |
+| `403 Forbidden` | The token lacks the required scope or permission, configuration blocks the write, or the account or membership is protected |
 | `404 Not Found` | The API is disabled, the route or resource is missing, or the resource is outside scope or belongs to another parent |
 | `405 Method Not Allowed` | The route does not support the HTTP method |
 | `409 Conflict` | A name, slug, or email conflicts with an existing resource |

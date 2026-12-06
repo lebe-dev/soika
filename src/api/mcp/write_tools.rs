@@ -1,7 +1,7 @@
 use serde_json::{Map, Value, json};
 
-use super::catalog::WriteOperation;
 use super::tools::{decode, encode, invalid_arguments};
+use crate::api::public_v1::access::WriteOperation;
 use crate::api::public_v1::writes;
 use crate::domain::{ApiTokenPrincipal, Id};
 use crate::error::Result;

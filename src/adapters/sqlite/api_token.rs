@@ -4,7 +4,7 @@ use sqlx::{AssertSqlSafe, FromRow};
 use super::write::{begin_write, retry_write};
 use super::{Db, id_from_db, id_to_db};
 use crate::config::WritePolicy;
-use crate::domain::{ApiToken, Id, Timestamp, TokenMode, TokenScope};
+use crate::domain::{ApiToken, Id, Timestamp, TokenPermissions, TokenScope};
 use crate::error::{Error, Result};
 use crate::ports::{ApiTokenRepository, NewApiToken, StoredApiTokenCredential};
 
@@ -22,15 +22,14 @@ impl SqliteApiTokenRepository {
     }
 }
 
-const COLUMNS: &str =
-    "id, team_id, project_id, mode, name, issuer_id, created_at, expires_at, revoked_at, revision";
+const COLUMNS: &str = "id, team_id, project_id, permissions, name, issuer_id, created_at, expires_at, revoked_at, revision";
 
 #[derive(FromRow)]
 struct TokenRow {
     id: String,
     team_id: Option<String>,
     project_id: Option<String>,
-    mode: String,
+    permissions: String,
     name: String,
     issuer_id: Option<String>,
     created_at: i64,
@@ -50,12 +49,16 @@ impl TryFrom<TokenRow> for ApiToken {
     fn try_from(row: TokenRow) -> Result<Self> {
         let team_id = row.team_id.as_deref().map(id_from_db).transpose()?;
         let project_id = row.project_id.as_deref().map(id_from_db).transpose()?;
+        let scope = TokenScope::from_ids(team_id, project_id)
+            .ok_or_else(|| Error::internal("invalid API token scope"))?;
+        let permissions: TokenPermissions = serde_json::from_str(&row.permissions)?;
+        if permissions.is_empty() || !permissions.valid_for_scope(scope) {
+            return Err(Error::internal("invalid API token permissions"));
+        }
         Ok(Self {
             id: id_from_db(&row.id)?,
-            scope: TokenScope::from_ids(team_id, project_id)
-                .ok_or_else(|| Error::internal("invalid API token scope"))?,
-            mode: TokenMode::parse(&row.mode)
-                .ok_or_else(|| Error::internal("invalid API token mode"))?,
+            scope,
+            permissions,
             name: row.name,
             issuer_id: row.issuer_id.as_deref().map(id_from_db).transpose()?,
             created_at: timestamp(row.created_at)?,
@@ -70,17 +73,19 @@ impl TryFrom<TokenRow> for ApiToken {
 impl ApiTokenRepository for SqliteApiTokenRepository {
     async fn create(&self, new: NewApiToken) -> Result<ApiToken> {
         let (team_id, project_id) = new.scope.ids();
+        let permissions = serde_json::to_string(&new.permissions)?;
         retry_write(&self.write, "insert API token", || async {
             let mut tx = begin_write(&self.db).await?;
             let row = sqlx::query_as::<_, TokenRow>(AssertSqlSafe(format!(
                 "INSERT INTO public_api_tokens
-                    (id, team_id, project_id, mode, name, issuer_id, created_at, expires_at, secret_hash)
+                    (id, team_id, project_id, permissions, name, issuer_id, created_at,
+                     expires_at, secret_hash)
                  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING {COLUMNS}"
             )))
             .bind(id_to_db(new.id))
             .bind(team_id.map(id_to_db))
             .bind(project_id.map(id_to_db))
-            .bind(new.mode.as_str())
+            .bind(&permissions)
             .bind(&new.name)
             .bind(id_to_db(new.issuer_id))
             .bind(new.created_at.timestamp_micros())

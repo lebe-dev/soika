@@ -4,6 +4,22 @@ export type PublicApiScope =
   { kind: 'instance' } | { kind: 'team'; id: string } | { kind: 'project'; slug: string };
 export type PublicApiTokenMode = 'read_only' | 'read_write';
 export type PublicApiTokenLifetime = { kind: 'seconds'; seconds: number } | { kind: 'never' };
+export type PublicApiTokenPermission =
+  | 'projects:read'
+  | 'projects:rename'
+  | 'projects:create'
+  | 'issues:read'
+  | 'issues:resolve'
+  | 'issues:unresolve'
+  | 'issues:mute'
+  | 'events:read'
+  | 'teams:read'
+  | 'teams:create'
+  | 'team_members:read'
+  | 'team_members:add'
+  | 'team_members:remove'
+  | 'users:read'
+  | 'users:create';
 
 export interface IssuancePolicy {
   admin_read_only: boolean | null;
@@ -19,6 +35,7 @@ export interface PublicApiTokenSettings {
   can_edit_policy: boolean;
   can_issue_read_only: boolean;
   can_issue_read_write: boolean;
+  available_permissions: PublicApiTokenPermission[];
   local_policy: IssuancePolicy;
   effective_policy: EffectiveIssuancePolicy;
   inherited_restrictions: EffectiveIssuancePolicy;
@@ -29,6 +46,7 @@ export interface PublicApiToken {
   scope: PublicApiScope['kind'];
   scope_id: string | null;
   mode: PublicApiTokenMode;
+  permissions: PublicApiTokenPermission[];
   name: string;
   issuer_id: string | null;
   created_at: string;
@@ -40,7 +58,7 @@ export interface PublicApiToken {
 
 interface IssueTokenRequest {
   name: string;
-  mode: PublicApiTokenMode;
+  permissions: PublicApiTokenPermission[];
   lifetime: PublicApiTokenLifetime;
 }
 

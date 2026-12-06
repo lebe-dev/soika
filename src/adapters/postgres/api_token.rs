@@ -1,10 +1,11 @@
 use async_trait::async_trait;
+use sqlx::types::Json;
 use sqlx::{AssertSqlSafe, FromRow};
 
 use super::{Db, ts};
 use crate::adapters::retry::retry_write;
 use crate::config::WritePolicy;
-use crate::domain::{ApiToken, Id, Timestamp, TokenMode, TokenScope};
+use crate::domain::{ApiToken, Id, Timestamp, TokenPermissions, TokenScope};
 use crate::error::{Error, Result};
 use crate::ports::{ApiTokenRepository, NewApiToken, StoredApiTokenCredential};
 
@@ -22,15 +23,14 @@ impl PgApiTokenRepository {
     }
 }
 
-const COLUMNS: &str =
-    "id, team_id, project_id, mode, name, issuer_id, created_at, expires_at, revoked_at, revision";
+const COLUMNS: &str = "id, team_id, project_id, permissions, name, issuer_id, created_at, expires_at, revoked_at, revision";
 
 #[derive(FromRow)]
 struct TokenRow {
     id: Id,
     team_id: Option<Id>,
     project_id: Option<Id>,
-    mode: String,
+    permissions: Json<TokenPermissions>,
     name: String,
     issuer_id: Option<Id>,
     created_at: Timestamp,
@@ -43,12 +43,16 @@ impl TryFrom<TokenRow> for ApiToken {
     type Error = Error;
 
     fn try_from(row: TokenRow) -> Result<Self> {
+        let scope = TokenScope::from_ids(row.team_id, row.project_id)
+            .ok_or_else(|| Error::internal("invalid API token scope"))?;
+        let permissions = row.permissions.0;
+        if permissions.is_empty() || !permissions.valid_for_scope(scope) {
+            return Err(Error::internal("invalid API token permissions"));
+        }
         Ok(Self {
             id: row.id,
-            scope: TokenScope::from_ids(row.team_id, row.project_id)
-                .ok_or_else(|| Error::internal("invalid API token scope"))?,
-            mode: TokenMode::parse(&row.mode)
-                .ok_or_else(|| Error::internal("invalid API token mode"))?,
+            scope,
+            permissions,
             name: row.name,
             issuer_id: row.issuer_id,
             created_at: row.created_at,
@@ -67,13 +71,14 @@ impl ApiTokenRepository for PgApiTokenRepository {
             let mut tx = self.db.begin().await?;
             let row = sqlx::query_as::<_, TokenRow>(AssertSqlSafe(format!(
                 "INSERT INTO public_api_tokens
-                    (id, team_id, project_id, mode, name, issuer_id, created_at, expires_at, secret_hash)
+                    (id, team_id, project_id, permissions, name, issuer_id, created_at,
+                     expires_at, secret_hash)
                  VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING {COLUMNS}"
             )))
             .bind(new.id)
             .bind(team_id)
             .bind(project_id)
-            .bind(new.mode.as_str())
+            .bind(Json(new.permissions))
             .bind(&new.name)
             .bind(new.issuer_id)
             .bind(ts(new.created_at))

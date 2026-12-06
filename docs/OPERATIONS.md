@@ -730,14 +730,18 @@ Use `public_api: {}` for the default policy. Soika generates token secrets and
 rejects token or secret fields in the file.
 
 Use team names and project slugs to identify resources in the file. An
-omitted rule inherits broader restrictions. Set `admin_read_only` or
-`admin_read_write` to `false` to block issuance in that mode. Set
-`contributor_read_only: true` on a team or project to delegate Read Only issuance
-to its Contributors. A broader `false` takes precedence.
+omitted rule inherits broader restrictions. Set `admin_read_only: false` to
+block issuance of tokens with only read permissions. Set
+`admin_read_write: false` to block issuance of any token with a write
+permission. The write rule also controls grants that combine read and write
+permissions. These rules apply to policies managed in the UI. Set
+`contributor_read_only: true` on a team or project to let its Contributors
+issue tokens with read permissions. A broader `false` takes precedence.
 
-This policy allows Platform Contributors to issue team-scoped Read Only tokens.
-They can issue project-scoped Read Only tokens for Platform projects other than
-`backend-api`. It blocks Read-Write issuance at all scopes.
+This policy allows Platform Contributors to issue tokens with read permissions
+for their team and its projects. It excludes the `backend-api` project.
+The instance rule blocks issuance of tokens with write permissions at every
+scope.
 
 ```yaml
 version: 1
@@ -757,28 +761,35 @@ in the same file. Restart Soika to apply YAML policy changes.
 
 ### Issue and rotate tokens
 
-Open **API Tokens** in the instance, team, or project settings. Choose a
-lifetime of 7, 30, or 90 days, or enter a positive custom duration. Choose
-**Never** for a token without an expiry. A token stops working when it expires
-or you revoke it.
+Open **API Tokens** in the instance, team, or project settings. Select the
+permissions the integration needs. For example, select Resolve issues,
+Unresolve issues, and Mute issues to issue a triage token. Add Read issues
+if the integration also needs to list or get issues.
+
+Choose a lifetime of 7, 30, or 90 days, or enter a positive custom duration.
+Choose **Never** for a token without an expiry. A token stops working when it
+expires or you revoke it.
 
 Copy the token secret when you issue or rotate it. Store the secret in your
 integration's credential store. Soika shows it once and keeps only a salted
 hash.
 
 If you lose a secret for an active token, confirm a rotation in **API Tokens**.
-Rotation immediately invalidates the existing secret and keeps the original
-expiry. Update the integration with the new secret. If you lose the new secret
-or the rotation response, rotate again while the token is active. If the token
-has expired or been revoked, issue a replacement within the current policy.
+Rotation immediately invalidates the existing secret and keeps the token's
+permissions and expiry. The current issuance policy must allow the token's
+full set of permissions for rotation to succeed. Update the integration with
+the new secret. If you lose the new secret or the rotation response, rotate
+again while the token is active. If the token has expired or been revoked,
+issue a replacement within the current policy.
 
 ### Connect an MCP client
 
 Set `MCP_ENABLED=true` and `PUBLIC_API_ENABLED=true`, then restart Soika.
 `MCP_ENABLED` defaults to `false`. If either flag is off, `/api/mcp` returns
-HTTP 404. Open **Admin**, then **Service settings**, to see the current MCP
-status and any deployment setting that prevents access. The status is read-only
-and stays visible when the public API is disabled.
+HTTP 404. In **Admin**, open **Service settings** and find the **MCP** card
+below **API Tokens**. The card shows the full endpoint URL and connection
+instructions when MCP is available. Otherwise, it lists the disabled
+prerequisites.
 
 Set the client transport to Streamable HTTP and use `/api/mcp` on the
 configured `BASE_URL`. Send `Authorization: Bearer <token>` on every request.

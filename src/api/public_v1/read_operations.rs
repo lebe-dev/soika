@@ -1,5 +1,6 @@
 use serde::{Deserialize, Serialize};
 
+use super::access::ReadOperation;
 use super::views::{
     EventDetail, EventView, IssueView, MemberView, ProjectView, TeamView, UserView,
 };
@@ -78,6 +79,7 @@ pub(in crate::api) async fn projects(
     principal: ApiTokenPrincipal,
     query: PageQuery,
 ) -> Result<Page<ProjectView>> {
+    ReadOperation::ListProjects.access().require(principal)?;
     let page = Pagination::try_from(query)?;
     let team_id = match principal.scope {
         TokenScope::Instance => None,
@@ -99,6 +101,7 @@ pub(in crate::api) async fn project(
     principal: ApiTokenPrincipal,
     id: Id,
 ) -> Result<ProjectView> {
+    ReadOperation::GetProject.access().require(principal)?;
     let project = scoped_project(state, principal, id).await?;
     Ok(project.into())
 }
@@ -130,6 +133,7 @@ pub(in crate::api) async fn issues(
     id: Id,
     query: IssueQuery,
 ) -> Result<Page<IssueView>> {
+    ReadOperation::ListIssues.access().require(principal)?;
     let project = scoped_project(state, principal, id).await?;
     let page = Pagination::new(query.limit, query.offset)?;
     for value in [
@@ -169,6 +173,7 @@ pub(in crate::api) async fn issue(
     project_id: Id,
     issue_id: Id,
 ) -> Result<IssueView> {
+    ReadOperation::GetIssue.access().require(principal)?;
     let (_, issue) = scoped_issue(state, principal, project_id, issue_id).await?;
     Ok(issue.into())
 }
@@ -180,6 +185,7 @@ pub(in crate::api) async fn events(
     issue_id: Id,
     query: PageQuery,
 ) -> Result<Page<EventView>> {
+    ReadOperation::ListEvents.access().require(principal)?;
     let (project, issue) = scoped_issue(state, principal, project_id, issue_id).await?;
     let page = Pagination::try_from(query)?;
     let events = state
@@ -202,6 +208,7 @@ pub(in crate::api) async fn event(
     issue_id: Id,
     event_id: Id,
 ) -> Result<EventDetail> {
+    ReadOperation::GetEvent.access().require(principal)?;
     let (project, issue) = scoped_issue(state, principal, project_id, issue_id).await?;
     let event = state
         .events
@@ -216,6 +223,7 @@ pub(in crate::api) async fn teams(
     principal: ApiTokenPrincipal,
     query: PageQuery,
 ) -> Result<Page<TeamView>> {
+    ReadOperation::ListTeams.access().require(principal)?;
     let page = Pagination::try_from(query)?;
     let teams = match principal.scope {
         TokenScope::Instance => state.teams.list_page(page.limit + 1, page.offset).await?,
@@ -235,6 +243,7 @@ pub(in crate::api) async fn team(
     principal: ApiTokenPrincipal,
     id: Id,
 ) -> Result<TeamView> {
+    ReadOperation::GetTeam.access().require(principal)?;
     let team = scoped_team(state, principal, id).await?;
     Ok(team.into())
 }
@@ -245,6 +254,7 @@ pub(in crate::api) async fn members(
     id: Id,
     query: PageQuery,
 ) -> Result<Page<MemberView>> {
+    ReadOperation::ListTeamMembers.access().require(principal)?;
     let team = scoped_team(state, principal, id).await?;
     let page = Pagination::try_from(query)?;
     let members = state
@@ -260,6 +270,9 @@ pub(in crate::api) async fn team_projects(
     id: Id,
     query: PageQuery,
 ) -> Result<Page<ProjectView>> {
+    ReadOperation::ListTeamProjects
+        .access()
+        .require(principal)?;
     let team = scoped_team(state, principal, id).await?;
     let page = Pagination::try_from(query)?;
     projects_page(state, Some(team.id), page).await
@@ -282,9 +295,7 @@ pub(in crate::api) async fn users(
     principal: ApiTokenPrincipal,
     query: PageQuery,
 ) -> Result<Page<UserView>> {
-    if principal.scope != TokenScope::Instance {
-        return Err(Error::Forbidden("instance scope required".into()));
-    }
+    ReadOperation::ListUsers.access().require(principal)?;
     let page = Pagination::try_from(query)?;
     let users = state
         .users

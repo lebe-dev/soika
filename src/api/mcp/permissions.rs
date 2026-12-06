@@ -3,7 +3,7 @@ use serde::Serialize;
 use serde_json::{Map, Value, json};
 
 use super::catalog::Operation;
-use crate::domain::{ApiTokenPrincipal, Id, TokenMode, TokenScope};
+use crate::domain::{ApiTokenPrincipal, Id, TokenMode, TokenPermission, TokenScope};
 use crate::error::{Error, Result};
 
 pub(super) const NAME: &str = "get_permissions";
@@ -45,7 +45,8 @@ pub(super) fn call(
     Ok(serde_json::to_value(Permissions {
         scope,
         scope_id,
-        mode: principal.mode,
+        mode: principal.permissions.mode(),
+        permissions: principal.permissions.iter().collect(),
         operations,
     })?)
 }
@@ -56,6 +57,7 @@ struct Permissions {
     #[serde(skip_serializing_if = "Option::is_none")]
     scope_id: Option<Id>,
     mode: TokenMode,
+    permissions: Vec<TokenPermission>,
     operations: Vec<OperationPermission>,
 }
 

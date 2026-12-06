@@ -1,20 +1,20 @@
 <script lang="ts">
   import { untrack } from 'svelte';
   import { errorMessage } from '$lib/api/client';
-  import type { IssuancePolicy, PublicApiTokenSettings } from '$lib/api/public-api';
+  import type { IssuancePolicy, PublicApiScope, PublicApiTokenSettings } from '$lib/api/public-api';
   import { Button } from '$lib/components/ui/button';
   import { NativeSelect } from '$lib/components/ui/native-select';
   import { t } from '$lib/i18n';
 
   let {
     settings,
-    instance,
+    scope,
     admin,
     disabled,
     onsave
   }: {
     settings: PublicApiTokenSettings;
-    instance: boolean;
+    scope: PublicApiScope['kind'];
     admin: boolean;
     disabled: boolean;
     onsave: (policy: IssuancePolicy) => Promise<PublicApiTokenSettings | null>;
@@ -31,6 +31,16 @@
     admin_read_write: 'api_token_policy_admin_read_write',
     contributor_read_only: 'api_token_policy_contributor_read_only'
   } satisfies Record<keyof IssuancePolicy, string>;
+  const adminDescriptions = {
+    admin_read_only: 'api_token_policy_admin_read_only_description',
+    admin_read_write: 'api_token_policy_admin_read_write_description'
+  };
+  const contributorDescriptions = {
+    instance: 'api_token_policy_instance_contributors_description',
+    team: 'api_token_policy_team_contributors_description',
+    project: 'api_token_policy_project_contributors_description'
+  } satisfies Record<PublicApiScope['kind'], string>;
+  const instance = $derived(scope === 'instance');
   const managed = $derived(settings.policy_source === 'yaml');
 
   let draft = $state(untrack(() => ({ ...settings.local_policy })));
@@ -61,23 +71,32 @@
   data-token-policy
   onsubmit={save}
 >
-  <h3 id={`${fieldId}-heading`} class="text-sm font-semibold">
-    {$t('api_token_effective_policy')}
-  </h3>
+  <div class="grid gap-1">
+    <h3 id={`${fieldId}-heading`} class="text-sm font-semibold">
+      {$t('api_token_policy_heading')}
+    </h3>
+    <p class="text-muted-foreground text-sm">{$t('api_token_policy_intro')}</p>
+  </div>
   <ul class="divide-hairline divide-y">
     {#each fields as field (field)}
       {@const instanceDelegation = instance && field === 'contributor_read_only'}
       {@const inherited = settings.inherited_restrictions[field]}
-      {@const effectiveId = `${fieldId}-${field}-effective`}
-      {@const label = instanceDelegation ? 'api_token_policy_instance_contributors' : labels[field]}
+      {@const selectId = `${fieldId}-${field}`}
+      {@const descriptionId = `${selectId}-description`}
+      {@const effectiveId = `${selectId}-effective`}
+      {@const description =
+        field === 'contributor_read_only'
+          ? contributorDescriptions[scope]
+          : adminDescriptions[field]}
       <li class="grid gap-x-4 gap-y-1 py-2 sm:grid-cols-[minmax(0,1fr)_minmax(8rem,auto)]">
-        <div>
+        <div class="grid gap-1">
           {#if admin}
-            <label for={`${fieldId}-${field}`} class="text-sm font-medium">{$t(label)}</label>
+            <label for={selectId} class="text-sm font-medium">{$t(labels[field])}</label>
           {:else}
-            <p class="text-sm font-medium">{$t(label)}</p>
+            <p class="text-sm font-medium">{$t(labels[field])}</p>
           {/if}
-          <p id={effectiveId} class="text-muted-foreground text-sm">
+          <p id={descriptionId} class="text-muted-foreground text-sm">{$t(description)}</p>
+          <p id={effectiveId} class="text-muted-foreground text-sm font-medium">
             {#if inherited}
               {$t('api_token_policy_inherited_block')}
             {:else if instanceDelegation && settings.local_policy[field] !== false}
@@ -93,10 +112,10 @@
         </div>
         {#if admin}
           <NativeSelect
-            id={`${fieldId}-${field}`}
+            id={selectId}
             name={field}
             class="self-center"
-            aria-describedby={effectiveId}
+            aria-describedby={`${descriptionId} ${effectiveId}`}
             bind:value={draft[field]}
             disabled={disabled || !settings.can_edit_policy || inherited}
             onchange={() => (saved = false)}

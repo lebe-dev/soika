@@ -34,6 +34,12 @@ pub fn backend() -> DbBackend {
 
 /// A fresh database on the selected backend with all migrations applied.
 pub async fn test_db() -> DbPool {
+    let pool = unmigrated_test_db().await;
+    pool.migrate().await.expect("run test database migrations");
+    pool
+}
+
+pub async fn unmigrated_test_db() -> DbPool {
     match backend() {
         DbBackend::Sqlite => sqlite_db().await,
         DbBackend::Postgres => postgres_db().await,
@@ -44,9 +50,7 @@ async fn sqlite_db() -> DbPool {
     let pool = sqlx::SqlitePool::connect("sqlite::memory:")
         .await
         .expect("connect in-memory sqlite");
-    let pool = DbPool::Sqlite(pool);
-    pool.migrate().await.expect("run sqlite migrations");
-    pool
+    DbPool::Sqlite(pool)
 }
 
 async fn postgres_db() -> DbPool {
@@ -65,9 +69,7 @@ async fn postgres_db() -> DbPool {
     let pool = soika::connect_pg_pool(&format!("{server}/{name}"), &DbConfig::default())
         .await
         .expect("connect to the per-test database");
-    let pool = DbPool::Postgres(pool);
-    pool.migrate().await.expect("run postgres migrations");
-    pool
+    DbPool::Postgres(pool)
 }
 
 /// Base URL (no database) of the shared Postgres test server, starting the

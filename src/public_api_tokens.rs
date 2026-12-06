@@ -8,7 +8,8 @@ use tokio::sync::Semaphore;
 
 use crate::auth::password::{hash_password, verify_password};
 use crate::domain::{
-    ApiToken, ApiTokenPrincipal, Id, Timestamp, TokenLifetime, TokenMode, TokenScope,
+    ApiToken, ApiTokenPrincipal, Id, Timestamp, TokenLifetime, TokenMode, TokenPermissions,
+    TokenScope,
 };
 use crate::error::{Error, Result};
 use crate::ports::{ApiTokenRepository, NewApiToken, StoredApiTokenCredential};
@@ -50,6 +51,29 @@ impl PublicApiTokens {
         lifetime: TokenLifetime,
         now: Timestamp,
     ) -> Result<IssuedApiToken> {
+        self.issue_with_permissions(
+            scope,
+            TokenPermissions::from_mode(scope, mode),
+            issuer_id,
+            name,
+            lifetime,
+            now,
+        )
+        .await
+    }
+
+    pub async fn issue_with_permissions(
+        &self,
+        scope: TokenScope,
+        permissions: TokenPermissions,
+        issuer_id: Id,
+        name: &str,
+        lifetime: TokenLifetime,
+        now: Timestamp,
+    ) -> Result<IssuedApiToken> {
+        if permissions.is_empty() || !permissions.valid_for_scope(scope) {
+            return Err(Error::validation("invalid permissions for the token scope"));
+        }
         let name = name.trim();
         if name.contains('\0') {
             return Err(Error::validation(
@@ -69,7 +93,7 @@ impl PublicApiTokens {
             .create(NewApiToken {
                 id,
                 scope,
-                mode,
+                permissions,
                 name: name.to_owned(),
                 issuer_id,
                 created_at: now,
@@ -143,7 +167,7 @@ impl PublicApiTokens {
             .map(|token| ApiTokenPrincipal {
                 id: token.id,
                 scope: token.scope,
-                mode: token.mode,
+                permissions: token.permissions,
             }))
     }
 

@@ -70,7 +70,7 @@ pub(super) async fn call(
         }
     } else {
         Err(Error::Forbidden(
-            "token scope or mode does not permit this operation".into(),
+            "token scope or permissions do not permit this operation".into(),
         ))
     };
     Ok(tool_result(result))

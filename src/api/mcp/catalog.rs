@@ -1,44 +1,10 @@
-use crate::domain::{ApiTokenPrincipal, TokenMode, TokenScope};
+use crate::api::public_v1::access::{ReadOperation, WriteOperation};
+use crate::domain::{ApiTokenPrincipal, TokenScope};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum OperationId {
     Read(ReadOperation),
     Write(WriteOperation),
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum ReadOperation {
-    ListProjects,
-    GetProject,
-    ListIssues,
-    GetIssue,
-    ListEvents,
-    GetEvent,
-    ListTeams,
-    GetTeam,
-    ListTeamMembers,
-    ListTeamProjects,
-    ListUsers,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum WriteOperation {
-    RenameProject,
-    ResolveIssue,
-    UnresolveIssue,
-    MuteIssue,
-    CreateTeam,
-    CreateProject,
-    AddContributor,
-    RemoveContributor,
-    CreateUser,
-}
-
-#[derive(Clone, Copy, PartialEq, PartialOrd)]
-enum Scope {
-    Project,
-    Team,
-    Instance,
 }
 
 pub(super) struct Operation {
@@ -48,18 +14,15 @@ pub(super) struct Operation {
     pub(super) path: &'static str,
     pub(super) description: &'static str,
     conditions: &'static [Condition],
-    minimum_scope: Scope,
 }
 
 impl Operation {
     pub(super) fn permits(&self, principal: ApiTokenPrincipal) -> bool {
-        let scope = match principal.scope {
-            TokenScope::Project(_) => Scope::Project,
-            TokenScope::Team(_) => Scope::Team,
-            TokenScope::Instance => Scope::Instance,
+        let access = match self.id {
+            OperationId::Read(read) => read.access(),
+            OperationId::Write(write) => write.access(),
         };
-        scope >= self.minimum_scope
-            && (matches!(self.id, OperationId::Read(_)) || principal.mode == TokenMode::ReadWrite)
+        access.permits(principal)
     }
 
     pub(super) fn conditions(&self, scope: TokenScope) -> impl Iterator<Item = &'static str> {
@@ -109,7 +72,6 @@ pub(super) const OPERATIONS: &[Operation] = &[
         path: "/projects",
         description: "List projects in the token's scope.",
         conditions: &[CurrentProject],
-        minimum_scope: Scope::Project,
     },
     Operation {
         id: OperationId::Read(ReadOperation::GetProject),
@@ -118,7 +80,6 @@ pub(super) const OPERATIONS: &[Operation] = &[
         path: "/projects/{project_id}",
         description: "Get a project by ID.",
         conditions: &[CurrentProject],
-        minimum_scope: Scope::Project,
     },
     Operation {
         id: OperationId::Read(ReadOperation::ListIssues),
@@ -127,7 +88,6 @@ pub(super) const OPERATIONS: &[Operation] = &[
         path: "/projects/{project_id}/issues",
         description: "List issues in a project with optional filters and sorting.",
         conditions: &[CurrentProject],
-        minimum_scope: Scope::Project,
     },
     Operation {
         id: OperationId::Read(ReadOperation::GetIssue),
@@ -136,7 +96,6 @@ pub(super) const OPERATIONS: &[Operation] = &[
         path: "/projects/{project_id}/issues/{issue_id}",
         description: "Get an issue by project and issue ID.",
         conditions: &[CurrentProject, ISSUE_PARENT],
-        minimum_scope: Scope::Project,
     },
     Operation {
         id: OperationId::Read(ReadOperation::ListEvents),
@@ -145,7 +104,6 @@ pub(super) const OPERATIONS: &[Operation] = &[
         path: "/projects/{project_id}/issues/{issue_id}/events",
         description: "List event summaries for an issue.",
         conditions: &[CurrentProject, ISSUE_PARENT],
-        minimum_scope: Scope::Project,
     },
     Operation {
         id: OperationId::Read(ReadOperation::GetEvent),
@@ -154,7 +112,6 @@ pub(super) const OPERATIONS: &[Operation] = &[
         path: "/projects/{project_id}/issues/{issue_id}/events/{event_id}",
         description: "Get an event and its payload by resource ID.",
         conditions: &[CurrentProject, ISSUE_PARENT, EVENT_PARENT],
-        minimum_scope: Scope::Project,
     },
     Operation {
         id: OperationId::Read(ReadOperation::ListTeams),
@@ -163,7 +120,6 @@ pub(super) const OPERATIONS: &[Operation] = &[
         path: "/teams",
         description: "List teams in the token's scope.",
         conditions: &[CurrentTeam],
-        minimum_scope: Scope::Team,
     },
     Operation {
         id: OperationId::Read(ReadOperation::GetTeam),
@@ -172,7 +128,6 @@ pub(super) const OPERATIONS: &[Operation] = &[
         path: "/teams/{team_id}",
         description: "Get a team by ID.",
         conditions: &[CurrentTeam],
-        minimum_scope: Scope::Team,
     },
     Operation {
         id: OperationId::Read(ReadOperation::ListTeamMembers),
@@ -181,7 +136,6 @@ pub(super) const OPERATIONS: &[Operation] = &[
         path: "/teams/{team_id}/members",
         description: "List the members of a team.",
         conditions: &[CurrentTeam],
-        minimum_scope: Scope::Team,
     },
     Operation {
         id: OperationId::Read(ReadOperation::ListTeamProjects),
@@ -190,7 +144,6 @@ pub(super) const OPERATIONS: &[Operation] = &[
         path: "/teams/{team_id}/projects",
         description: "List projects currently owned by a team.",
         conditions: &[CurrentTeam],
-        minimum_scope: Scope::Team,
     },
     Operation {
         id: OperationId::Read(ReadOperation::ListUsers),
@@ -199,7 +152,6 @@ pub(super) const OPERATIONS: &[Operation] = &[
         path: "/users",
         description: "List users in the public directory.",
         conditions: &[],
-        minimum_scope: Scope::Instance,
     },
     Operation {
         id: OperationId::Write(WriteOperation::RenameProject),
@@ -208,7 +160,6 @@ pub(super) const OPERATIONS: &[Operation] = &[
         path: "/projects/{project_id}",
         description: "Rename a project.",
         conditions: &[CurrentProject, UI_PROJECTS, ENABLED_PROJECT],
-        minimum_scope: Scope::Project,
     },
     Operation {
         id: OperationId::Write(WriteOperation::ResolveIssue),
@@ -217,7 +168,6 @@ pub(super) const OPERATIONS: &[Operation] = &[
         path: "/projects/{project_id}/issues/{issue_id}/resolve",
         description: "Resolve an issue and clear any mute.",
         conditions: &[CurrentProject, ISSUE_PARENT, ENABLED_PROJECT],
-        minimum_scope: Scope::Project,
     },
     Operation {
         id: OperationId::Write(WriteOperation::UnresolveIssue),
@@ -226,7 +176,6 @@ pub(super) const OPERATIONS: &[Operation] = &[
         path: "/projects/{project_id}/issues/{issue_id}/unresolve",
         description: "Set an issue to unresolved and clear any mute.",
         conditions: &[CurrentProject, ISSUE_PARENT, ENABLED_PROJECT],
-        minimum_scope: Scope::Project,
     },
     Operation {
         id: OperationId::Write(WriteOperation::MuteIssue),
@@ -235,7 +184,6 @@ pub(super) const OPERATIONS: &[Operation] = &[
         path: "/projects/{project_id}/issues/{issue_id}/mute",
         description: "Mute an issue indefinitely, for a duration, or until an event rate is reached.",
         conditions: &[CurrentProject, ISSUE_PARENT, ENABLED_PROJECT],
-        minimum_scope: Scope::Project,
     },
     Operation {
         id: OperationId::Write(WriteOperation::CreateTeam),
@@ -244,7 +192,6 @@ pub(super) const OPERATIONS: &[Operation] = &[
         path: "/teams",
         description: "Create a team.",
         conditions: &[UI_TEAMS],
-        minimum_scope: Scope::Instance,
     },
     Operation {
         id: OperationId::Write(WriteOperation::CreateProject),
@@ -253,7 +200,6 @@ pub(super) const OPERATIONS: &[Operation] = &[
         path: "/teams/{team_id}/projects",
         description: "Create a project within a team.",
         conditions: &[CurrentTeam, UI_PROJECTS],
-        minimum_scope: Scope::Team,
     },
     Operation {
         id: OperationId::Write(WriteOperation::AddContributor),
@@ -262,7 +208,6 @@ pub(super) const OPERATIONS: &[Operation] = &[
         path: "/teams/{team_id}/members",
         description: "Add an existing user to a team as a Contributor.",
         conditions: &[CurrentTeam, UI_TEAMS, CONTRIBUTORS],
-        minimum_scope: Scope::Team,
     },
     Operation {
         id: OperationId::Write(WriteOperation::RemoveContributor),
@@ -271,7 +216,6 @@ pub(super) const OPERATIONS: &[Operation] = &[
         path: "/teams/{team_id}/members/{user_id}",
         description: "Remove a Contributor from a team.",
         conditions: &[CurrentTeam, UI_TEAMS, CONTRIBUTORS],
-        minimum_scope: Scope::Team,
     },
     Operation {
         id: OperationId::Write(WriteOperation::CreateUser),
@@ -288,6 +232,5 @@ pub(super) const OPERATIONS: &[Operation] = &[
             ),
             Required("Without SSO, email login must be enabled and a password is required."),
         ],
-        minimum_scope: Scope::Instance,
     },
 ];

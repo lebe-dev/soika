@@ -23,11 +23,22 @@ function render(status: ServiceSettings['mcp']) {
   expect(target.querySelector('button, input, select')).toBeNull();
 }
 
-it('shows the enabled MCP endpoint when both deployment settings are on', () => {
-  render({ available: true, configured_enabled: true, public_api_enabled: true });
+it('shows the full URL and connection instructions when MCP is available', () => {
+  const endpointUrl = 'https://soika.example.com/deploy/api/mcp';
+  render({
+    available: true,
+    configured_enabled: true,
+    public_api_enabled: true,
+    endpoint_url: endpointUrl
+  });
 
   expect(target.querySelector('[data-slot="badge"]')?.textContent).toBe('Enabled');
-  expect(target.querySelector('code')?.textContent).toBe('/api/mcp');
+  expect([...target.querySelectorAll('code')].map((code) => code.textContent)).toEqual([
+    endpointUrl,
+    'Authorization: Bearer <token>'
+  ]);
+  expect(target.textContent).toContain('Select Streamable HTTP');
+  expect(target.textContent).toContain('an active token from API Tokens');
 });
 
 it.each([
@@ -50,9 +61,10 @@ it.each([
     ]
   }
 ])('shows the MCP status and each blocker for %j', ({ reasons, ...status }) => {
-  render({ ...status, available: false });
+  render({ ...status, available: false, endpoint_url: null });
 
   expect(target.querySelector('[data-slot="badge"]')?.textContent).toBe('Disabled');
+  expect(target.querySelector('code')).toBeNull();
   expect(
     [...target.querySelectorAll('[data-slot="card-description"] span')].map(
       (reason) => reason.textContent
@@ -62,7 +74,12 @@ it.each([
 
 it('localizes the disabled Public API state in Russian', () => {
   setLocale('ru');
-  render({ available: false, configured_enabled: true, public_api_enabled: false });
+  render({
+    available: false,
+    configured_enabled: true,
+    public_api_enabled: false,
+    endpoint_url: null
+  });
 
   expect(target.querySelector('[data-slot="badge"]')?.textContent).toBe('Отключено');
   expect(target.textContent).toContain('Для MCP требуется публичный API, который отключён.');

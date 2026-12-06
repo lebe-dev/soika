@@ -1,12 +1,12 @@
 use async_trait::async_trait;
 
-use crate::domain::{ApiToken, Id, Timestamp, TokenMode, TokenScope};
+use crate::domain::{ApiToken, Id, Timestamp, TokenPermissions, TokenScope};
 use crate::error::Result;
 
 pub struct NewApiToken {
     pub id: Id,
     pub scope: TokenScope,
-    pub mode: TokenMode,
+    pub permissions: TokenPermissions,
     pub name: String,
     pub issuer_id: Id,
     pub created_at: Timestamp,

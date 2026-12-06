@@ -17,8 +17,9 @@
     </Card.Action>
     <Card.Description>
       {#if status.available}
-        <code class="block font-mono">/api/mcp</code>
-        <span>{$t('mcp_status_token_required')}</span>
+        <code class="block font-mono wrap-anywhere">{status.endpoint_url}</code>
+        <span class="block">{$t('mcp_status_connect')}</span>
+        <code class="block font-mono wrap-anywhere">{'Authorization: Bearer <token>'}</code>
       {:else}
         {#if !status.configured_enabled}
           <span class="block">{$t('mcp_status_disabled_by_config')}</span>

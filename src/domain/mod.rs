@@ -18,7 +18,10 @@ pub mod stacktrace;
 mod team;
 mod user;
 
-pub use api_token::{ApiToken, ApiTokenPrincipal, TokenLifetime, TokenMode, TokenScope};
+pub use api_token::{
+    ApiToken, ApiTokenPrincipal, TokenLifetime, TokenMode, TokenPermission, TokenPermissions,
+    TokenScope,
+};
 pub use event::{Event, EventSummary};
 pub use invite::Invite;
 pub use issue::{Issue, IssueStatus, MuteSpec};

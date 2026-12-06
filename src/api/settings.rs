@@ -46,6 +46,7 @@ pub struct McpStatus {
     pub available: bool,
     pub configured_enabled: bool,
     pub public_api_enabled: bool,
+    pub endpoint_url: Option<String>,
 }
 
 /// Read-only authentication policy; deliberately excludes credentials and secrets.
@@ -194,12 +195,15 @@ fn smtp_status(state: &AppState) -> SmtpStatus {
 }
 
 fn to_view(settings: ServiceSettings, state: &AppState, default_team_ids: Vec<Id>) -> SettingsView {
+    let mcp_available = state.config.mcp_available();
     SettingsView {
         authentication: authentication_status(state, settings.allow_signup),
         mcp: McpStatus {
-            available: state.config.mcp_available(),
+            available: mcp_available,
             configured_enabled: state.config.management.mcp_enabled,
             public_api_enabled: state.config.management.public_api.enabled,
+            endpoint_url: mcp_available
+                .then(|| format!("{}/api/mcp", state.config.base_url.trim_end_matches('/'))),
         },
         management: ManagementStatus {
             settings: state.config.management.clone(),
@@ -543,6 +547,7 @@ mod tests {
                 available: false,
                 configured_enabled: false,
                 public_api_enabled: false,
+                endpoint_url: None,
             },
             management: ManagementStatus {
                 settings: Default::default(),

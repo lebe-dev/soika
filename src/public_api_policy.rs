@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use serde::Serialize;
 
 use crate::domain::config_file::{IssuancePolicy, ManagementSource, PublicApiPolicyConfig};
-use crate::domain::{Id, TeamRole, TokenMode, TokenScope, User};
+use crate::domain::{Id, TeamRole, TokenMode, TokenPermission, TokenPermissions, TokenScope, User};
 use crate::ports::IssuancePolicyChain;
 use crate::{AppState, Error, Result};
 
@@ -37,6 +37,7 @@ pub struct IssuanceSettings {
     pub can_edit_policy: bool,
     pub can_issue_read_only: bool,
     pub can_issue_read_write: bool,
+    pub available_permissions: Vec<TokenPermission>,
     pub local_policy: IssuancePolicy,
     pub effective_policy: EffectiveIssuancePolicy,
     pub inherited_restrictions: IssuanceRestrictions,
@@ -57,6 +58,34 @@ impl IssuanceSettings {
             return Err(Error::Forbidden(
                 "token issuance is restricted by policy".into(),
             ));
+        }
+        Ok(())
+    }
+
+    pub(crate) fn can_issue_permissions(
+        &self,
+        scope: TokenScope,
+        permissions: TokenPermissions,
+    ) -> bool {
+        Self::validate_scope_permissions(scope, permissions).is_ok()
+            && self.can_issue(permissions.mode())
+    }
+
+    pub(crate) fn require_permissions(
+        &self,
+        scope: TokenScope,
+        permissions: TokenPermissions,
+    ) -> Result<()> {
+        Self::validate_scope_permissions(scope, permissions)?;
+        self.require_issuance(permissions.mode())
+    }
+
+    fn validate_scope_permissions(scope: TokenScope, permissions: TokenPermissions) -> Result<()> {
+        if permissions.is_empty() {
+            return Err(Error::validation("select at least one token permission"));
+        }
+        if !permissions.valid_for_scope(scope) {
+            return Err(Error::validation("invalid permissions for the token scope"));
         }
         Ok(())
     }
@@ -223,16 +252,26 @@ pub async fn issuance_settings(
             && !inherited_restrictions.contributor_read_only,
     };
     let admin = context.access == ScopeAccess::Admin;
+    let can_issue_read_only = if admin {
+        effective_policy.admin_read_only
+    } else {
+        effective_policy.contributor_read_only
+    };
+    let can_issue_read_write = admin && effective_policy.admin_read_write;
+    let available_permissions = TokenPermission::ALL
+        .into_iter()
+        .filter(|permission| {
+            permission.supports_scope(scope)
+                && (can_issue_read_write || (can_issue_read_only && !permission.is_write()))
+        })
+        .collect();
     Ok(IssuanceSettings {
         enabled: config.enabled,
         policy_source: config.policy_source,
         can_edit_policy: admin && config.policy_source == ManagementSource::Ui,
-        can_issue_read_only: if admin {
-            effective_policy.admin_read_only
-        } else {
-            effective_policy.contributor_read_only
-        },
-        can_issue_read_write: admin && effective_policy.admin_read_write,
+        can_issue_read_only,
+        can_issue_read_write,
+        available_permissions,
         local_policy,
         effective_policy,
         inherited_restrictions,

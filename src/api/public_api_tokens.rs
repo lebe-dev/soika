@@ -12,7 +12,9 @@ use crate::api::projects::CurrentUser;
 use crate::api::teams::ApiError;
 use crate::auth::csrf;
 use crate::domain::config_file::IssuancePolicy;
-use crate::domain::{ApiToken, Id, Timestamp, TokenLifetime, TokenMode, TokenScope};
+use crate::domain::{
+    ApiToken, Id, Timestamp, TokenLifetime, TokenMode, TokenPermissions, TokenScope,
+};
 use crate::public_api_policy::{self, IssuanceSettings, ScopeAccess};
 use crate::{AppState, Error};
 
@@ -79,6 +81,7 @@ struct TokenView {
     scope: &'static str,
     scope_id: Option<Id>,
     mode: TokenMode,
+    permissions: TokenPermissions,
     name: String,
     issuer_id: Option<Id>,
     created_at: Timestamp,
@@ -91,12 +94,14 @@ struct TokenView {
 impl TokenView {
     fn new(token: ApiToken, settings: &IssuanceSettings, now: Timestamp) -> Self {
         let (scope, scope_id) = scope_fields(token.scope);
-        let can_rotate = token.is_active_at(now) && settings.can_issue(token.mode);
+        let can_rotate = token.is_active_at(now)
+            && settings.can_issue_permissions(token.scope, token.permissions);
         Self {
             id: token.id,
             scope,
             scope_id,
-            mode: token.mode,
+            mode: token.permissions.mode(),
+            permissions: token.permissions,
             name: token.name,
             issuer_id: token.issuer_id,
             created_at: token.created_at,
@@ -171,7 +176,7 @@ enum LifetimeRequest {
 #[serde(deny_unknown_fields)]
 struct IssueRequest {
     name: String,
-    mode: TokenMode,
+    permissions: TokenPermissions,
     lifetime: LifetimeRequest,
 }
 
@@ -184,7 +189,7 @@ async fn issue(
 ) -> Result<(StatusCode, Json<SecretResponse>), ApiError> {
     let scope = query.resolve(&state, &scope).await?;
     let settings = public_api_policy::issuance_settings(&state, &user, scope).await?;
-    settings.require_issuance(body.mode)?;
+    settings.require_permissions(scope, body.permissions)?;
     let lifetime = match body.lifetime {
         LifetimeRequest::Seconds { seconds } => TokenLifetime::Seconds(seconds),
         LifetimeRequest::Never => TokenLifetime::Never,
@@ -192,7 +197,7 @@ async fn issue(
     let now = state.clock.now();
     let result = state
         .public_api_tokens
-        .issue(scope, body.mode, user.id, &body.name, lifetime, now)
+        .issue_with_permissions(scope, body.permissions, user.id, &body.name, lifetime, now)
         .await?;
     audit("issue", &result.token, user.id);
     Ok((
@@ -224,7 +229,7 @@ async fn rotate(
     let scope = query.resolve(&state, &scope).await?;
     let settings = public_api_policy::issuance_settings(&state, &user, scope).await?;
     let token = managed_token(&state, scope, token_id, user.id, settings.access).await?;
-    settings.require_issuance(token.mode)?;
+    settings.require_permissions(scope, token.permissions)?;
     let result = state
         .public_api_tokens
         .rotate(&token, || state.clock.now())

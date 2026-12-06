@@ -510,6 +510,7 @@ export interface ServiceSettings {
     available: boolean;
     configured_enabled: boolean;
     public_api_enabled: boolean;
+    endpoint_url: string | null;
   };
   default_team_ids: string[];
   allow_signup: boolean;

@@ -452,12 +452,12 @@
           </Button>
           <Button variant="ghost" onclick={reset} disabled={!dirty || saving}>{$t('reset')}</Button>
         </div>
-        <McpStatus status={data.settings.mcp} />
         <ApiTokens
           scope={{ kind: 'instance' }}
           admin
           onSettingsChange={(settings) => (apiTokenSettings = settings)}
         />
+        <McpStatus status={data.settings.mcp} />
       </Tabs.Content>
 
       <!-- Users overview: same roster layout as team members. -->

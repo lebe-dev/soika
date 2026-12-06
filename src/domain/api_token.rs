@@ -36,20 +36,161 @@ pub enum TokenMode {
     ReadWrite,
 }
 
-impl TokenMode {
-    pub(crate) fn as_str(self) -> &'static str {
+macro_rules! token_permissions {
+    ($($permission:ident => $id:literal),+ $(,)?) => {
+        #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+        pub enum TokenPermission {
+            $(#[serde(rename = $id)] $permission),+
+        }
+
+        impl TokenPermission {
+            pub const ALL: [Self; [$($id),+].len()] = [$(Self::$permission),+];
+        }
+    };
+}
+
+token_permissions! {
+    ProjectsRead => "projects:read",
+    IssuesRead => "issues:read",
+    EventsRead => "events:read",
+    IssuesResolve => "issues:resolve",
+    IssuesUnresolve => "issues:unresolve",
+    IssuesMute => "issues:mute",
+    ProjectsRename => "projects:rename",
+    TeamsRead => "teams:read",
+    TeamMembersRead => "team_members:read",
+    ProjectsCreate => "projects:create",
+    TeamMembersAdd => "team_members:add",
+    TeamMembersRemove => "team_members:remove",
+    UsersRead => "users:read",
+    TeamsCreate => "teams:create",
+    UsersCreate => "users:create",
+}
+
+impl TokenPermission {
+    pub fn is_write(self) -> bool {
         match self {
-            Self::ReadOnly => "read_only",
-            Self::ReadWrite => "read_write",
+            Self::ProjectsRead
+            | Self::IssuesRead
+            | Self::EventsRead
+            | Self::TeamsRead
+            | Self::TeamMembersRead
+            | Self::UsersRead => false,
+            Self::IssuesResolve
+            | Self::IssuesUnresolve
+            | Self::IssuesMute
+            | Self::ProjectsRename
+            | Self::ProjectsCreate
+            | Self::TeamMembersAdd
+            | Self::TeamMembersRemove
+            | Self::TeamsCreate
+            | Self::UsersCreate => true,
         }
     }
 
-    pub(crate) fn parse(raw: &str) -> Option<Self> {
-        match raw {
-            "read_only" => Some(Self::ReadOnly),
-            "read_write" => Some(Self::ReadWrite),
-            _ => None,
+    pub fn supports_scope(self, scope: TokenScope) -> bool {
+        match self {
+            Self::ProjectsRead
+            | Self::IssuesRead
+            | Self::EventsRead
+            | Self::IssuesResolve
+            | Self::IssuesUnresolve
+            | Self::IssuesMute
+            | Self::ProjectsRename => true,
+            Self::TeamsRead
+            | Self::TeamMembersRead
+            | Self::ProjectsCreate
+            | Self::TeamMembersAdd
+            | Self::TeamMembersRemove => !matches!(scope, TokenScope::Project(_)),
+            Self::UsersRead | Self::TeamsCreate | Self::UsersCreate => {
+                scope == TokenScope::Instance
+            }
         }
+    }
+}
+
+const _: () = assert!(TokenPermission::ALL.len() <= u32::BITS as usize);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(from = "Vec<TokenPermission>", into = "Vec<TokenPermission>")]
+pub struct TokenPermissions(u32);
+
+impl TokenPermissions {
+    pub fn contains(self, permission: TokenPermission) -> bool {
+        self.0 & (1 << permission as u32) != 0
+    }
+
+    pub fn iter(self) -> impl Iterator<Item = TokenPermission> {
+        TokenPermission::ALL
+            .into_iter()
+            .filter(move |permission| self.contains(*permission))
+    }
+
+    pub fn is_empty(self) -> bool {
+        self.0 == 0
+    }
+
+    pub fn valid_for_scope(self, scope: TokenScope) -> bool {
+        self.iter()
+            .all(|permission| permission.supports_scope(scope))
+    }
+
+    pub fn mode(self) -> TokenMode {
+        if self.iter().any(TokenPermission::is_write) {
+            TokenMode::ReadWrite
+        } else {
+            TokenMode::ReadOnly
+        }
+    }
+
+    pub(crate) fn from_mode(scope: TokenScope, mode: TokenMode) -> Self {
+        use TokenPermission::*;
+
+        [
+            ProjectsRead,
+            IssuesRead,
+            EventsRead,
+            IssuesResolve,
+            IssuesUnresolve,
+            IssuesMute,
+            ProjectsRename,
+            TeamsRead,
+            TeamMembersRead,
+            ProjectsCreate,
+            TeamMembersAdd,
+            TeamMembersRemove,
+            UsersRead,
+            TeamsCreate,
+            UsersCreate,
+        ]
+        .into_iter()
+        .filter(|permission| {
+            permission.supports_scope(scope)
+                && (mode == TokenMode::ReadWrite || !permission.is_write())
+        })
+        .collect()
+    }
+}
+
+impl FromIterator<TokenPermission> for TokenPermissions {
+    fn from_iter<T: IntoIterator<Item = TokenPermission>>(permissions: T) -> Self {
+        Self(
+            permissions
+                .into_iter()
+                .fold(0, |set, permission| set | (1 << permission as u32)),
+        )
+    }
+}
+
+impl From<Vec<TokenPermission>> for TokenPermissions {
+    fn from(permissions: Vec<TokenPermission>) -> Self {
+        permissions.into_iter().collect()
+    }
+}
+
+impl From<TokenPermissions> for Vec<TokenPermission> {
+    fn from(permissions: TokenPermissions) -> Self {
+        permissions.iter().collect()
     }
 }
 
@@ -78,7 +219,7 @@ impl TokenLifetime {
 pub struct ApiToken {
     pub id: Id,
     pub scope: TokenScope,
-    pub mode: TokenMode,
+    pub permissions: TokenPermissions,
     pub name: String,
     pub issuer_id: Option<Id>,
     pub created_at: Timestamp,
@@ -97,7 +238,7 @@ impl ApiToken {
 pub struct ApiTokenPrincipal {
     pub id: Id,
     pub scope: TokenScope,
-    pub mode: TokenMode,
+    pub permissions: TokenPermissions,
 }
 
 #[cfg(test)]

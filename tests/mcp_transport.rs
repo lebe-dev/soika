@@ -281,6 +281,7 @@ async fn mcp_endpoint_and_admin_status_follow_deployment_flags() {
             "available": available,
             "configured_enabled": mcp_enabled,
             "public_api_enabled": public_api_enabled,
+            "endpoint_url": available.then_some("https://soika.example.com/deploy/api/mcp"),
         });
         for (path, pointer) in [
             ("/api/settings", "/mcp"),

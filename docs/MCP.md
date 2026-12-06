@@ -5,7 +5,7 @@ Soika exposes public API v1 operations as MCP tools at `/api/mcp`. See the
 
 ## Permission discovery
 
-`tools/list` returns the tools available for the token's scope and mode.
+`tools/list` returns the tools available for the token's scope and permissions.
 It returns the full catalog in one response. A supplied cursor returns
 JSON-RPC error `-32602` (Invalid params).
 `get_permissions` is available to every active token and takes no arguments.
@@ -15,7 +15,8 @@ Its `structuredContent` has the following fields.
 | --- | --- |
 | `scope` | `instance`, `team`, or `project` |
 | `scope_id` | The team or project UUID. Omitted for an instance token. |
-| `mode` | `read_only` or `read_write` |
+| `mode` | Summary of the grant. `read_write` means at least one write permission is present. `read_only` means the grant contains only read permissions. |
+| `permissions` | Permission IDs granted to the token, such as `issues:resolve`. |
 | `operations` | Permitted public API operations. Each entry has a `tool` name, HTTP `method`, v1 `path` template, and array of `conditions`. |
 
 The list reflects token access. Each call checks the current target and its

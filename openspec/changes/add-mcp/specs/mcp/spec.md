@@ -30,8 +30,8 @@ Soika SHALL expose Streamable HTTP at `/api/mcp` when both `PUBLIC_API_ENABLED` 
 - **WHEN** the client connects to `/api/mcp` over Streamable HTTP
 - **THEN** the client can discover and call tools using the supported MCP protocol
 
-### Requirement: Admin settings show MCP availability
-Soika SHALL show the current MCP endpoint availability as a read-only status in the instance admin settings. Soika SHALL show the status regardless of the public API flag and identify every disabled prerequisite.
+### Requirement: Admin settings show MCP availability and connection details
+Soika SHALL place the MCP card immediately after API Tokens in the instance admin's Service settings. Soika SHALL show the read-only status regardless of the public API flag and identify every disabled prerequisite. When MCP is available, the card SHALL show the full endpoint URL derived from the configured `BASE_URL`. It SHALL tell administrators to use Streamable HTTP and send an active API token from API Tokens in `Authorization: Bearer <token>` on each request.
 
 #### Scenario: The public API is disabled while MCP is configured to run
 - **GIVEN** `MCP_ENABLED=true` and `PUBLIC_API_ENABLED=false`
@@ -45,8 +45,24 @@ Soika SHALL show the current MCP endpoint availability as a read-only status in 
 
 #### Scenario: Both deployment flags are enabled
 - **GIVEN** both deployment flags are true
+- **AND** `BASE_URL` is `https://errors.example.com`
 - **WHEN** an instance administrator opens Settings
-- **THEN** the MCP status shows that the endpoint is available
+- **THEN** the MCP card appears immediately after API Tokens and shows that the endpoint is available
+- **AND** the card shows `https://errors.example.com/api/mcp` as the endpoint URL
+- **AND** the card tells the administrator to use Streamable HTTP and send `Authorization: Bearer <token>` with an active API token from API Tokens on each request
+
+### Requirement: API token issuance settings explain each rule
+The shared API Tokens settings SHALL explain that issuance rules apply when users issue or rotate tokens for the public API and MCP. The settings SHALL explain that a rule change leaves active tokens valid. Each rule SHALL have a visible description of who can issue which tokens and SHALL show the effective status. Descriptions and statuses SHALL be available in English and Russian and associated with the corresponding control when present.
+
+#### Scenario: An administrator reviews instance rules
+- **WHEN** an instance administrator opens API Tokens in Service settings
+- **THEN** the administrator rows explain the difference between Read Only and Read-Write tokens
+- **AND** the contributor row explains that teams and projects can grant Contributors permission to issue Read Only tokens and that an instance block takes precedence
+
+#### Scenario: A user reviews rules for a team or project
+- **WHEN** a user opens API Tokens for a team or project
+- **THEN** the contributor row describes issuance for that team or project
+- **AND** any inherited block remains visible alongside the description
 
 ### Requirement: Every MCP request uses an API bearer token
 Soika SHALL authenticate each MCP request with the public API token in the `Authorization` header. Soika SHALL return HTTP 401 for a missing, invalid, expired, revoked, or superseded token on the enabled endpoint.

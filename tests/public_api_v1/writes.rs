@@ -67,6 +67,159 @@ async fn remove(app: &Router, team_id: Id, user_id: Id, secret: &str) -> StatusC
 }
 
 #[tokio::test]
+async fn resolve_permission_controls_rest_and_mcp_independently_of_reads_and_other_writes() {
+    use soika::domain::TokenPermission;
+
+    let fixture = Fixture::new().await;
+    let team = fixture.team("team").await;
+    let disabled = fixture.project(team, "disabled").await;
+    let disabled_issue = fixture.issue(disabled.id, "disabled issue", 1).await;
+    let mut settings = fixture.state.config.management.clone();
+    settings.project_source = ManagementSource::Yaml;
+    fixture
+        .state
+        .config_sync
+        .apply(
+            &ConfigFile {
+                projects: Some(Vec::new()),
+                ..Default::default()
+            },
+            &settings,
+            1000,
+        )
+        .await
+        .unwrap();
+    let project = fixture.project(team, "project").await;
+    let issue = fixture.issue(project.id, "issue", 1).await;
+    let token = fixture
+        .state
+        .public_api_tokens
+        .issue_with_permissions(
+            TokenScope::Team(team),
+            [TokenPermission::IssuesResolve].into_iter().collect(),
+            fixture.user,
+            "Resolve only",
+            TokenLifetime::Never,
+            fixture.state.clock.now(),
+        )
+        .await
+        .unwrap();
+    let secret = &token.secret;
+    let app = fixture.router(true);
+    let project_path = format!("/api/v1/projects/{}", project.id);
+    let path = format!("{project_path}/issues/{issue}");
+
+    assert_eq!(
+        request(&app, Method::POST, &format!("{path}/resolve"), secret, None)
+            .await
+            .0,
+        StatusCode::OK
+    );
+    assert_eq!(get(&app, &path, secret).await.0, StatusCode::FORBIDDEN);
+    assert_eq!(
+        request(
+            &app,
+            Method::PATCH,
+            &project_path,
+            secret,
+            Some(json!({"name": "unexpected"})),
+        )
+        .await
+        .0,
+        StatusCode::FORBIDDEN
+    );
+    for action in ["unresolve", "mute"] {
+        assert_eq!(
+            request(
+                &app,
+                Method::POST,
+                &format!("{path}/{action}"),
+                secret,
+                None
+            )
+            .await
+            .0,
+            StatusCode::FORBIDDEN
+        );
+    }
+    let disabled_path = format!(
+        "/api/v1/projects/{}/issues/{disabled_issue}/resolve",
+        disabled.id
+    );
+    assert_eq!(
+        request(&app, Method::POST, &disabled_path, secret, None)
+            .await
+            .0,
+        StatusCode::FORBIDDEN
+    );
+
+    let (status, _, list) = mcp_request(&app, Some(secret), "tools/list", json!({})).await;
+    assert_eq!(status, StatusCode::OK);
+    let tools: std::collections::BTreeSet<_> = list["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|tool| tool["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(tools, ["get_permissions", "resolve_issue"].into());
+
+    let (_, _, permissions) = mcp_request(
+        &app,
+        Some(secret),
+        "tools/call",
+        json!({"name": "get_permissions"}),
+    )
+    .await;
+    let permissions = &permissions["result"]["structuredContent"];
+    assert_eq!(permissions["mode"], "read_write");
+    assert_eq!(permissions["permissions"], json!(["issues:resolve"]));
+    assert_eq!(permissions["operations"].as_array().unwrap().len(), 1);
+    assert_eq!(permissions["operations"][0]["tool"], "resolve_issue");
+
+    for (tool, project_id, issue_id, allowed) in [
+        ("mute_issue", project.id, issue, false),
+        ("resolve_issue", disabled.id, disabled_issue, false),
+        ("resolve_issue", project.id, issue, true),
+    ] {
+        let (status, _, reply) = mcp_request(
+            &app,
+            Some(secret),
+            "tools/call",
+            json!({"name": tool, "arguments": {"project_id": project_id, "issue_id": issue_id}}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{reply}");
+        if allowed {
+            assert_eq!(reply["result"]["structuredContent"]["status"], "resolved");
+        } else {
+            assert_eq!(reply["result"]["isError"], true, "{reply}");
+        }
+    }
+    assert_eq!(
+        fixture
+            .state
+            .issues
+            .find_by_id(issue)
+            .await
+            .unwrap()
+            .unwrap()
+            .status,
+        IssueStatus::Resolved
+    );
+    assert_eq!(
+        fixture
+            .state
+            .issues
+            .find_by_id(disabled_issue)
+            .await
+            .unwrap()
+            .unwrap()
+            .status,
+        IssueStatus::Unresolved
+    );
+}
+
+#[tokio::test]
 async fn write_modes_and_nested_resource_scopes_are_enforced() {
     let fixture = Fixture::new().await;
     let team = fixture.team("team").await;

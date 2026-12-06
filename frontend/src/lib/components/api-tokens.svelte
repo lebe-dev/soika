@@ -7,14 +7,13 @@
     type PublicApiScope,
     type PublicApiToken,
     type PublicApiTokenLifetime,
-    type PublicApiTokenMode,
+    type PublicApiTokenPermission,
     type PublicApiTokenSettings
   } from '$lib/api/public-api';
   import { formatDateTime } from '$lib/format';
   import { locale, t } from '$lib/i18n';
   import ApiTokenPolicy from '$lib/components/api-token-policy.svelte';
   import CopyField from '$lib/components/copy-field.svelte';
-  import { Badge } from '$lib/components/ui/badge';
   import { Button } from '$lib/components/ui/button';
   import * as Card from '$lib/components/ui/card';
   import { Input } from '$lib/components/ui/input';
@@ -33,6 +32,20 @@
   const controller = new AbortController();
   const signal = controller.signal;
   const secondsPerDay = 86_400;
+  const permissionGroups = [
+    { resource: 'projects', permissions: ['projects:read', 'projects:rename', 'projects:create'] },
+    {
+      resource: 'issues',
+      permissions: ['issues:read', 'issues:resolve', 'issues:unresolve', 'issues:mute']
+    },
+    { resource: 'events', permissions: ['events:read'] },
+    { resource: 'teams', permissions: ['teams:read', 'teams:create'] },
+    {
+      resource: 'team_members',
+      permissions: ['team_members:read', 'team_members:add', 'team_members:remove']
+    },
+    { resource: 'users', permissions: ['users:read', 'users:create'] }
+  ] satisfies { resource: string; permissions: PublicApiTokenPermission[] }[];
 
   type TokenView =
     | { kind: 'loading' }
@@ -44,7 +57,7 @@
   let actionError = $state('');
   let secret = $state('');
   let name = $state('');
-  let selectedMode = $state<PublicApiTokenMode>('read_only');
+  let selectedPermissions = $state<PublicApiTokenPermission[]>([]);
   let lifetimeOption = $state<'7' | '30' | '90' | 'never' | 'custom'>('30');
   let customSeconds = $state<number | undefined>(undefined);
 
@@ -55,11 +68,18 @@
     if (seconds === undefined || !Number.isSafeInteger(seconds) || seconds <= 0) return null;
     return { kind: 'seconds', seconds };
   });
-  const canIssue = $derived(
-    view.kind === 'ready' &&
-      (view.settings.can_issue_read_only || view.settings.can_issue_read_write)
+  const availablePermissions = $derived(
+    view.kind === 'ready' ? view.settings.available_permissions : []
   );
-  const allowedMode = $derived(view.kind === 'ready' && mayIssue(view.settings, selectedMode));
+  const availableGroups = $derived(
+    permissionGroups
+      .map(({ resource, permissions }) => ({
+        resource,
+        permissions: permissions.filter((permission) => availablePermissions.includes(permission))
+      }))
+      .filter(({ permissions }) => permissions.length > 0)
+  );
+  const canIssue = $derived(availablePermissions.length > 0);
   const visible = $derived(
     admin ||
       view.kind === 'error' ||
@@ -74,8 +94,6 @@
     try {
       const settings = await publicApiTokens.settings(scope, signal);
       const tokens = settings.enabled ? await publicApiTokens.list(scope, signal) : [];
-      selectedMode =
-        !settings.can_issue_read_only && settings.can_issue_read_write ? 'read_write' : 'read_only';
       view = { kind: 'ready', settings, tokens };
     } catch (err) {
       if (!signal.aborted)
@@ -95,8 +113,26 @@
     onSettingsChange?.(view.kind === 'ready' && visible ? view.settings : null);
   });
 
-  function mayIssue(settings: PublicApiTokenSettings, mode: PublicApiTokenMode) {
-    return mode === 'read_only' ? settings.can_issue_read_only : settings.can_issue_read_write;
+  function hasWritePermission(permissions: PublicApiTokenPermission[]) {
+    return permissions.some((permission) => !permission.endsWith(':read'));
+  }
+
+  function mayIssue(settings: PublicApiTokenSettings, permissions: PublicApiTokenPermission[]) {
+    return (
+      permissions.length > 0 &&
+      permissions.every((permission) => settings.available_permissions.includes(permission)) &&
+      (hasWritePermission(permissions)
+        ? settings.can_issue_read_write
+        : settings.can_issue_read_only)
+    );
+  }
+
+  function permissionLabel(permission: PublicApiTokenPermission) {
+    return $t(`api_token_permission_${permission.replace(':', '_')}`);
+  }
+
+  function formatPermissions(permissions: PublicApiTokenPermission[]) {
+    return new Intl.ListFormat($locale).format(permissions.map(permissionLabel));
   }
 
   async function savePolicy(policy: IssuancePolicy) {
@@ -108,9 +144,9 @@
       const settings = await publicApiTokens.setPolicy(scope, policy, signal);
       if (signal.aborted) return null;
       current.settings = settings;
-      if (!mayIssue(settings, selectedMode)) {
-        selectedMode = settings.can_issue_read_only ? 'read_only' : 'read_write';
-      }
+      selectedPermissions = selectedPermissions.filter((permission) =>
+        settings.available_permissions.includes(permission)
+      );
       try {
         current.tokens = settings.enabled ? await publicApiTokens.list(scope, signal) : [];
       } catch (err) {
@@ -124,7 +160,14 @@
 
   function canSubmit() {
     const length = Array.from(name.trim()).length;
-    return !actionsDisabled && allowedMode && lifetime !== null && length > 0 && length <= 64;
+    return (
+      view.kind === 'ready' &&
+      !actionsDisabled &&
+      mayIssue(view.settings, selectedPermissions) &&
+      lifetime !== null &&
+      length > 0 &&
+      length <= 64
+    );
   }
 
   async function issue(event: SubmitEvent) {
@@ -136,13 +179,14 @@
     try {
       const issued = await publicApiTokens.issue(
         scope,
-        { name: name.trim(), mode: selectedMode, lifetime },
+        { name: name.trim(), permissions: selectedPermissions, lifetime },
         signal
       );
       if (signal.aborted) return;
       current.tokens = [issued.token, ...current.tokens];
       secret = issued.secret;
       name = '';
+      selectedPermissions = [];
     } catch (err) {
       if (!signal.aborted) actionError = errorMessage(err, $t('api_token_issue_failed'));
     } finally {
@@ -155,10 +199,17 @@
       view.kind !== 'ready' ||
       actionsDisabled ||
       !token.can_rotate ||
-      !mayIssue(view.settings, token.mode)
+      !mayIssue(view.settings, token.permissions)
     )
       return;
-    if (!confirm($t('api_token_rotate_confirm', { values: { name: token.name } }))) return;
+    if (
+      !confirm(
+        $t('api_token_rotate_confirm', {
+          values: { name: token.name, permissions: formatPermissions(token.permissions) }
+        })
+      )
+    )
+      return;
     const current = view;
     busy = true;
     actionError = '';
@@ -259,24 +310,6 @@
               />
             </div>
             <div class="grid gap-1.5">
-              <label for={`${fieldId}-mode`} class="text-sm font-medium"
-                >{$t('api_token_access')}</label
-              >
-              <NativeSelect
-                id={`${fieldId}-mode`}
-                name="token_mode"
-                bind:value={selectedMode}
-                disabled={actionsDisabled}
-              >
-                <option value="read_only" disabled={!view.settings.can_issue_read_only}
-                  >{$t('api_token_read_only')}</option
-                >
-                <option value="read_write" disabled={!view.settings.can_issue_read_write}
-                  >{$t('api_token_read_write')}</option
-                >
-              </NativeSelect>
-            </div>
-            <div class="grid gap-1.5">
               <label for={`${fieldId}-lifetime`} class="text-sm font-medium"
                 >{$t('api_token_lifetime')}</label
               >
@@ -310,6 +343,38 @@
                 />
               </div>
             {/if}
+            {#if availableGroups.length}
+              <fieldset class="grid gap-3 sm:col-span-2">
+                <legend class="mb-2 text-sm font-medium">{$t('api_token_permissions')}</legend>
+                <div class="border-hairline grid gap-3 border-y py-2 sm:grid-cols-2 lg:grid-cols-3">
+                  {#each availableGroups as group (group.resource)}
+                    <fieldset class="min-w-0">
+                      <legend class="text-muted-foreground text-sm">
+                        {$t(`api_token_resource_${group.resource}`)}
+                      </legend>
+                      {#each group.permissions as permission (permission)}
+                        <label class="flex min-h-8 items-center gap-2 text-sm">
+                          <input
+                            type="checkbox"
+                            name="token_permissions"
+                            value={permission}
+                            bind:group={selectedPermissions}
+                            disabled={actionsDisabled}
+                            class="accent-primary size-4 shrink-0"
+                          />
+                          {permissionLabel(permission)}
+                        </label>
+                      {/each}
+                    </fieldset>
+                  {/each}
+                </div>
+                {#if !managed && !view.settings.can_issue_read_only && selectedPermissions.length && !hasWritePermission(selectedPermissions)}
+                  <p class="text-muted-foreground text-sm">
+                    {$t('api_token_write_permission_required')}
+                  </p>
+                {/if}
+              </fieldset>
+            {/if}
             <div class="sm:col-span-2">
               <Button type="submit" disabled={!canSubmit()}>{$t('api_token_issue')}</Button>
             </div>
@@ -319,16 +384,10 @@
         {#if view.tokens.length}
           <ul class="divide-hairline divide-y">
             {#each view.tokens as token (token.id)}
-              <li class="flex flex-wrap items-center justify-between gap-3 py-3">
-                <div class="min-w-0">
-                  <div class="flex flex-wrap items-center gap-2">
-                    <span class="font-medium wrap-anywhere">{token.name}</span>
-                    <Badge variant="secondary">
-                      {$t(
-                        token.mode === 'read_only' ? 'api_token_read_only' : 'api_token_read_write'
-                      )}
-                    </Badge>
-                  </div>
+              <li class="flex flex-wrap items-start justify-between gap-3 py-3">
+                <div class="min-w-0 grow basis-48">
+                  <span class="font-medium wrap-anywhere">{token.name}</span>
+                  <p class="text-sm">{formatPermissions(token.permissions)}</p>
                   <p class="text-muted-foreground text-sm">
                     {#if token.revoked_at}
                       {$t('api_token_revoked')}
@@ -348,7 +407,7 @@
                       size="sm"
                       disabled={actionsDisabled ||
                         !token.can_rotate ||
-                        !mayIssue(view.settings, token.mode)}
+                        !mayIssue(view.settings, token.permissions)}
                       onclick={() => rotate(token)}
                     >
                       {$t('api_token_rotate')}
@@ -371,7 +430,7 @@
         {/if}
         <ApiTokenPolicy
           settings={view.settings}
-          instance={scope.kind === 'instance'}
+          scope={scope.kind}
           {admin}
           disabled={busy || Boolean(secret)}
           onsave={savePolicy}

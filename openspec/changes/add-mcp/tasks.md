@@ -24,3 +24,8 @@
 
 - [x] 5.1 Add `MCP_ENABLED` with a default of `false`. Require both flags for `/api/mcp` and return HTTP 404 when either flag is false. Add `MCP_ENABLED=false` to `.env.example` and document both flags in the operator guide and architecture documentation. Extend the configuration and transport tests to cover the unset flag, an explicit `false`, a disabled public API, and both flags enabled. Verify public API v1 access with MCP disabled.
 - [x] 5.2 Show the read-only MCP status in admin settings for every combination of deployment flags. Identify any disabled prerequisites. Test that the admin settings report MCP availability while public API routes are disabled and that the UI displays the status and reasons.
+- [x] 5.3 Move the MCP card immediately below API Tokens in Service settings. When MCP is available, show the full endpoint URL derived from `BASE_URL` and explain how to connect using Streamable HTTP and an API token in the Bearer header. Verify the card order, displayed URL, and connection instructions. Verify that the card still shows each disabled prerequisite when MCP is unavailable.
+
+## 6. API token issuance copy
+
+- [x] 6.1 Update the shared API Tokens policy section with the heading, introduction, and per-rule descriptions from the design. Add English and Russian copy. Verify the instance, team, and project views, including read-only and inherited-block states. Check that the descriptions and effective statuses are visible and associated with their selects.

@@ -1,18 +1,20 @@
 //! Bearer-authenticated public routes.
 
+pub(super) mod access;
 pub(super) mod read_operations;
 mod reads;
 mod views;
 pub(super) mod writes;
 
-use axum::Router;
 use axum::extract::{FromRequestParts, Path, Query, Request, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header, request::Parts};
-use axum::middleware::{Next, from_fn_with_state};
+use axum::middleware::{Next, from_fn, from_fn_with_state};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{delete, get, post};
+use axum::routing::{MethodRouter, delete, get, patch, post};
+use axum::{Extension, Router};
 use serde::de::DeserializeOwned;
 
+use self::access::WriteOperation;
 use crate::api::projects::{error_response, json_error};
 use crate::domain::{ApiTokenPrincipal, Id, Issue, Project, Team, TokenScope};
 use crate::error::{Error, Result};
@@ -23,7 +25,10 @@ pub(crate) fn router(state: AppState) -> Router {
         .route("/projects", get(reads::projects))
         .route(
             "/projects/{project_id}",
-            get(reads::project).patch(writes::rename_project),
+            get(reads::project).merge(authorize_before_body(
+                WriteOperation::RenameProject,
+                patch(writes::rename_project),
+            )),
         )
         .route("/projects/{project_id}/issues", get(reads::issues))
         .route(
@@ -48,13 +53,22 @@ pub(crate) fn router(state: AppState) -> Router {
         )
         .route(
             "/projects/{project_id}/issues/{issue_id}/mute",
-            post(writes::mute),
+            authorize_before_body(WriteOperation::MuteIssue, post(writes::mute)),
         )
-        .route("/teams", get(reads::teams).post(writes::create_team))
+        .route(
+            "/teams",
+            get(reads::teams).merge(authorize_before_body(
+                WriteOperation::CreateTeam,
+                post(writes::create_team),
+            )),
+        )
         .route("/teams/{team_id}", get(reads::team))
         .route(
             "/teams/{team_id}/members",
-            get(reads::members).post(writes::add_contributor),
+            get(reads::members).merge(authorize_before_body(
+                WriteOperation::AddContributor,
+                post(writes::add_contributor),
+            )),
         )
         .route(
             "/teams/{team_id}/members/{user_id}",
@@ -62,15 +76,38 @@ pub(crate) fn router(state: AppState) -> Router {
         )
         .route(
             "/teams/{team_id}/projects",
-            get(reads::team_projects).post(writes::create_project),
+            get(reads::team_projects).merge(authorize_before_body(
+                WriteOperation::CreateProject,
+                post(writes::create_project),
+            )),
         )
-        .route("/users", get(reads::users).post(writes::create_user))
+        .route(
+            "/users",
+            get(reads::users).merge(authorize_before_body(
+                WriteOperation::CreateUser,
+                post(writes::create_user),
+            )),
+        )
         .fallback(not_found)
         .method_not_allowed_fallback(|| async {
             json_error(StatusCode::METHOD_NOT_ALLOWED, "method not allowed")
         })
         .layer(from_fn_with_state(state.clone(), authenticate))
         .with_state(state)
+}
+
+fn authorize_before_body(
+    operation: WriteOperation,
+    routes: MethodRouter<AppState>,
+) -> MethodRouter<AppState> {
+    routes.route_layer(from_fn(
+        move |Extension(principal): Extension<ApiTokenPrincipal>, request: Request, next: Next| {
+            async move {
+                operation.access().require(principal)?;
+                Ok::<_, ApiError>(next.run(request).await)
+            }
+        },
+    ))
 }
 
 async fn not_found() -> Response {
