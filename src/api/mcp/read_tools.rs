@@ -2,7 +2,7 @@ use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
 use super::catalog::ReadOperation;
-use super::tools::{decode, encode};
+use super::tools::{decode, encode, invalid_arguments};
 use crate::api::public_v1::read_operations::{
     self, DEFAULT_LIMIT, IssueQuery, MAX_LIMIT, PageQuery,
 };
@@ -11,16 +11,33 @@ use crate::error::Result;
 use crate::state::AppState;
 
 pub(super) fn input_schema(operation: ReadOperation) -> Map<String, Value> {
+    Map::from_iter([
+        ("type".into(), json!("object")),
+        (
+            "properties".into(),
+            Value::Object(argument_properties(operation)),
+        ),
+        ("required".into(), json!(required_ids(operation))),
+        ("additionalProperties".into(), json!(false)),
+    ])
+}
+
+fn required_ids(operation: ReadOperation) -> &'static [&'static str] {
     use ReadOperation::*;
 
-    let required: &[&str] = match operation {
+    match operation {
         ListProjects | ListTeams | ListUsers => &[],
         GetProject | ListIssues => &["project_id"],
         GetIssue | ListEvents => &["project_id", "issue_id"],
         GetEvent => &["project_id", "issue_id", "event_id"],
         GetTeam | ListTeamMembers | ListTeamProjects => &["team_id"],
-    };
-    let mut properties: Map<_, _> = required
+    }
+}
+
+fn argument_properties(operation: ReadOperation) -> Map<String, Value> {
+    use ReadOperation::*;
+
+    let mut properties: Map<_, _> = required_ids(operation)
         .iter()
         .map(|field| {
             (
@@ -42,21 +59,21 @@ pub(super) fn input_schema(operation: ReadOperation) -> Map<String, Value> {
     ) {
         properties.insert(
             "limit".into(),
-            json!({"type": "integer", "minimum": 1, "maximum": MAX_LIMIT, "default": DEFAULT_LIMIT}),
+            json!({"type": ["integer", "null"], "minimum": 1, "maximum": MAX_LIMIT, "default": DEFAULT_LIMIT}),
         );
         properties.insert(
             "offset".into(),
-            json!({"type": "integer", "minimum": 0, "default": 0}),
+            json!({"type": ["integer", "null"], "minimum": 0, "default": 0}),
         );
     }
 
     if operation == ListIssues {
         for field in ["level", "environment", "release", "query"] {
-            properties.insert(field.into(), json!({"type": "string"}));
+            properties.insert(field.into(), json!({"type": ["string", "null"]}));
         }
         properties.insert(
             "status".into(),
-            json!({"type": "string", "enum": ["unresolved", "resolved", "muted"]}),
+            json!({"type": ["string", "null"], "enum": ["unresolved", "resolved", "muted", null]}),
         );
         properties.insert(
             "sort".into(),
@@ -64,11 +81,7 @@ pub(super) fn input_schema(operation: ReadOperation) -> Map<String, Value> {
         );
     }
 
-    Map::from_iter([
-        ("type".into(), json!("object")),
-        ("properties".into(), Value::Object(properties)),
-        ("required".into(), json!(required)),
-    ])
+    properties
 }
 
 #[derive(Deserialize)]
@@ -124,6 +137,12 @@ pub(super) async fn call(
 ) -> Result<Value> {
     use ReadOperation::*;
 
+    if !args.is_empty() {
+        let properties = argument_properties(operation);
+        if args.keys().any(|name| !properties.contains_key(name)) {
+            return Err(invalid_arguments());
+        }
+    }
     let args = Value::Object(args);
     match operation {
         ListProjects => encode(read_operations::projects(state, principal, decode(args)?).await?),

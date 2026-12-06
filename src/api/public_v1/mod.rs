@@ -97,6 +97,8 @@ pub(crate) async fn authenticate(
         Ok(None) => return unauthorized(),
         Err(error) => return error_response(error),
     };
+    request.headers_mut().remove(header::AUTHORIZATION);
+    request.headers_mut().remove(header::COOKIE);
     request.extensions_mut().insert(principal);
     next.run(request).await
 }

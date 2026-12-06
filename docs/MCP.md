@@ -6,6 +6,8 @@ Soika exposes public API v1 operations as MCP tools at `/api/mcp`. See the
 ## Permission discovery
 
 `tools/list` returns the tools available for the token's scope and mode.
+It returns the full catalog in one response. A supplied cursor returns
+JSON-RPC error `-32602` (Invalid params).
 `get_permissions` is available to every active token and takes no arguments.
 Its `structuredContent` has the following fields.
 
@@ -23,7 +25,8 @@ project availability, and protected privileges where applicable.
 ## Public API tools
 
 Pass path parameters, query fields, and request body fields as named tool
-arguments. Use the v1 reference for field values, defaults, and responses.
+arguments. Tools reject argument names absent from their input schemas.
+Use the v1 reference for field values, defaults, and responses.
 [Public API v1 reference](PUBLIC-API.md)
 
 | Tool | Public API method and path |

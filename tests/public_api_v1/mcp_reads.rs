@@ -1,5 +1,27 @@
 use super::*;
 
+#[tokio::test]
+async fn mcp_rejects_unknown_read_arguments() {
+    let fixture = Fixture::new().await;
+    let team = fixture.team("own").await;
+    let project = fixture.project(team, "target").await.id;
+    let token = fixture.token(TokenScope::Project(project)).await.secret;
+    let app = fixture.router(true);
+
+    for (tool, arguments) in [
+        ("list_projects", json!({"limt": 1})),
+        (
+            "list_issues",
+            json!({"project_id": project, "enviroment": "production"}),
+        ),
+        ("get_project", json!({"project_id": project, "limit": 1})),
+    ] {
+        let result = mcp_read(&app, &token, tool, arguments).await;
+        assert_eq!(result["isError"], true, "{tool}: {result}");
+        assert!(result["structuredContent"].is_null());
+    }
+}
+
 async fn mcp_read(app: &Router, token: &str, name: &str, arguments: Value) -> Value {
     let (status, _, value) = mcp_request(
         app,

@@ -139,6 +139,42 @@ fn initialize(version: &str, token: Option<&str>) -> Request<Body> {
     )
 }
 
+#[tokio::test]
+async fn mcp_rejects_an_invalid_tools_cursor() {
+    let fixture = Fixture::new().await;
+    let token = fixture.token(false).await;
+    let app = fixture.router(true);
+    let request = post(
+        json!({
+            "jsonrpc": "2.0",
+            "id": 2,
+            "method": "tools/list",
+            "params": {"cursor": "invalid"}
+        }),
+        Some(&token.secret),
+    );
+    let (status, _, body) = send(&app, request).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["error"]["code"], -32602, "{body}");
+}
+
+#[tokio::test]
+async fn mcp_rejects_invalid_request_headers_before_authentication() {
+    let fixture = Fixture::new().await;
+    let app = fixture.router(true);
+
+    let mut origin = initialize("2025-11-25", None);
+    origin
+        .headers_mut()
+        .insert(header::ORIGIN, "https://other.example.com".parse().unwrap());
+    assert_eq!(send(&app, origin).await.0, StatusCode::FORBIDDEN);
+
+    let mut host = initialize("2025-11-25", None);
+    host.headers_mut()
+        .append(header::HOST, "soika.example.com".parse().unwrap());
+    assert_eq!(send(&app, host).await.0, StatusCode::BAD_REQUEST);
+}
+
 async fn send(app: &Router, request: Request<Body>) -> (StatusCode, HeaderMap, Value) {
     let response = app.clone().oneshot(request).await.unwrap();
     let (parts, body) = response.into_parts();

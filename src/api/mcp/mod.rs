@@ -48,24 +48,33 @@ pub(crate) fn router(state: AppState) -> Router<AppState> {
         Arc::new(NeverSessionManager::default()),
         config,
     );
-    Router::new()
+    let enabled = state.config.management.public_api.enabled;
+    let router = Router::new()
         .route_service("/mcp", service)
-        .layer(from_fn_with_state(public_origin, verify_origin))
-        .layer(from_fn_with_state(state, public_v1::authenticate))
+        .layer(from_fn_with_state(state, public_v1::authenticate));
+    if !enabled {
+        return router;
+    }
+    router.layer(from_fn_with_state(public_origin, verify_request_headers))
 }
 
-async fn verify_origin(
+async fn verify_request_headers(
     State(public_origin): State<Option<Origin>>,
-    mut request: Request,
+    request: Request,
     next: Next,
 ) -> Response {
+    if request
+        .headers()
+        .get_all(header::HOST)
+        .iter()
+        .nth(1)
+        .is_some()
+    {
+        return json_error(StatusCode::BAD_REQUEST, "multiple MCP Host headers");
+    }
     if !origin_allowed(request.headers(), public_origin.as_ref()) {
         return json_error(StatusCode::FORBIDDEN, "invalid MCP request origin");
     }
-    // The MCP service receives request parts to read the authenticated principal.
-    // It has no use for the original credentials.
-    request.headers_mut().remove(header::AUTHORIZATION);
-    request.headers_mut().remove(header::COOKIE);
     next.run(request).await
 }
 
@@ -118,9 +127,12 @@ impl ServerHandler for McpServer {
 
     async fn list_tools(
         &self,
-        _request: Option<PaginatedRequestParams>,
+        request: Option<PaginatedRequestParams>,
         context: RequestContext<RoleServer>,
     ) -> Result<ListToolsResult, ErrorData> {
+        if request.is_some_and(|params| params.cursor.is_some()) {
+            return Err(ErrorData::invalid_params("invalid tools cursor", None));
+        }
         Ok(tools::list(principal(&context)?))
     }
 

@@ -777,7 +777,7 @@ has expired or been revoked, issue a replacement within the current policy.
 Set the client transport to Streamable HTTP and use `/api/mcp` on the
 configured `BASE_URL`. Send `Authorization: Bearer <token>` on every request.
 If the client sends an `Origin` header, use the origin from `BASE_URL`.
-If you use a reverse proxy, forward the public `Host` header to Soika.
+If you use a reverse proxy, forward a single public `Host` header to Soika.
 
 Soika supports MCP protocol revisions `2025-03-26`, `2025-06-18`,
 `2025-11-25`, and `2026-07-28`. The endpoint uses stateless requests and JSON
