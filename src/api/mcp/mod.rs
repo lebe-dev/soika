@@ -1,5 +1,9 @@
 //! Streamable HTTP transport for the public API tools.
 
+mod catalog;
+mod read_tools;
+mod tools;
+
 use std::borrow::Cow;
 use std::sync::Arc;
 
@@ -10,8 +14,8 @@ use axum::middleware::{Next, from_fn_with_state};
 use axum::response::Response;
 use openidconnect::url::{Origin, Url};
 use rmcp::model::{
-    Implementation, ListToolsResult, PaginatedRequestParams, ProtocolVersion, ServerCapabilities,
-    ServerConfig,
+    CallToolRequestParams, CallToolResponse, Implementation, ListToolsResult,
+    PaginatedRequestParams, ProtocolVersion, ServerCapabilities, ServerConfig,
 };
 use rmcp::service::RequestContext;
 use rmcp::transport::streamable_http_server::session::never::NeverSessionManager;
@@ -115,8 +119,15 @@ impl ServerHandler for McpServer {
         _request: Option<PaginatedRequestParams>,
         context: RequestContext<RoleServer>,
     ) -> Result<ListToolsResult, ErrorData> {
-        principal(&context)?;
-        Ok(ListToolsResult::default())
+        Ok(tools::list(principal(&context)?))
+    }
+
+    async fn call_tool(
+        &self,
+        request: CallToolRequestParams,
+        context: RequestContext<RoleServer>,
+    ) -> Result<CallToolResponse, ErrorData> {
+        tools::call(&self.state, principal(&context)?, request).await
     }
 }
 

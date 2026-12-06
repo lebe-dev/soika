@@ -1,4 +1,6 @@
 mod common;
+#[path = "public_api_v1/mcp_reads.rs"]
+mod mcp_reads;
 #[path = "public_api_v1/writes.rs"]
 mod writes;
 
