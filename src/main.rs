@@ -140,7 +140,10 @@ fn init_tracing() {
     let mcp_wire_filter = Targets::new()
         .with_default(LevelFilter::TRACE)
         .with_target("rmcp::service", LevelFilter::INFO)
-        .with_target("rmcp::transport::streamable_http_server::tower", LevelFilter::INFO);
+        .with_target(
+            "rmcp::transport::streamable_http_server::tower",
+            LevelFilter::INFO,
+        );
     let sentry_layer = sentry::integrations::tracing::layer().event_filter(|md| {
         // `tower-http`'s TraceLayer logs a generic `ERROR "response failed"` for
         // every 5xx. That carries no route or cause, so promoting it to its own
