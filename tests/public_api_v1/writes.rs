@@ -1,3 +1,6 @@
+#[path = "mcp_writes.rs"]
+mod mcp_writes;
+
 use super::*;
 use soika::config::AdminUsers;
 use soika::domain::config_file::{ConfigFile, ManagementSource};

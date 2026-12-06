@@ -3,6 +3,7 @@
 mod catalog;
 mod read_tools;
 mod tools;
+mod write_tools;
 
 use std::borrow::Cow;
 use std::sync::Arc;
