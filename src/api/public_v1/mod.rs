@@ -77,7 +77,11 @@ async fn not_found() -> Response {
     json_error(StatusCode::NOT_FOUND, "public API endpoint not found")
 }
 
-async fn authenticate(State(state): State<AppState>, mut request: Request, next: Next) -> Response {
+pub(crate) async fn authenticate(
+    State(state): State<AppState>,
+    mut request: Request,
+    next: Next,
+) -> Response {
     if !state.config.management.public_api.enabled {
         return not_found().await;
     }

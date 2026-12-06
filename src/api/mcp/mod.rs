@@ -1,0 +1,130 @@
+//! Streamable HTTP transport for the public API tools.
+
+use std::borrow::Cow;
+use std::sync::Arc;
+
+use axum::Router;
+use axum::extract::{Request, State};
+use axum::http::{HeaderMap, StatusCode, header, request::Parts, uri::Authority};
+use axum::middleware::{Next, from_fn_with_state};
+use axum::response::Response;
+use openidconnect::url::{Origin, Url};
+use rmcp::model::{
+    Implementation, ListToolsResult, PaginatedRequestParams, ProtocolVersion, ServerCapabilities,
+    ServerConfig,
+};
+use rmcp::service::RequestContext;
+use rmcp::transport::streamable_http_server::session::never::NeverSessionManager;
+use rmcp::transport::streamable_http_server::{StreamableHttpServerConfig, StreamableHttpService};
+use rmcp::{ErrorData, RoleServer, ServerHandler};
+
+use crate::api::{projects::json_error, public_v1};
+use crate::domain::ApiTokenPrincipal;
+use crate::state::AppState;
+
+pub(crate) fn router(state: AppState) -> Router<AppState> {
+    let public_url = Url::parse(&state.config.base_url)
+        .ok()
+        .filter(|url| matches!(url.scheme(), "http" | "https"));
+    let public_origin = public_url.as_ref().map(Url::origin);
+    let mut config = StreamableHttpServerConfig::default()
+        .with_legacy_session_mode(false)
+        .with_json_response(true);
+    if let Some(host) = public_url.as_ref().and_then(Url::host_str) {
+        config = config.with_allowed_hosts([host]);
+    }
+
+    let server = McpServer {
+        state: state.clone(),
+    };
+    let service = StreamableHttpService::new(
+        move || Ok(server.clone()),
+        Arc::new(NeverSessionManager::default()),
+        config,
+    );
+    Router::new()
+        .route_service("/mcp", service)
+        .layer(from_fn_with_state(public_origin, verify_origin))
+        .layer(from_fn_with_state(state, public_v1::authenticate))
+}
+
+async fn verify_origin(
+    State(public_origin): State<Option<Origin>>,
+    mut request: Request,
+    next: Next,
+) -> Response {
+    if !origin_allowed(request.headers(), public_origin.as_ref()) {
+        return json_error(StatusCode::FORBIDDEN, "invalid MCP request origin");
+    }
+    // The MCP service receives request parts to read the authenticated principal.
+    // It has no use for the original credentials.
+    request.headers_mut().remove(header::AUTHORIZATION);
+    request.headers_mut().remove(header::COOKIE);
+    next.run(request).await
+}
+
+fn origin_allowed(headers: &HeaderMap, expected: Option<&Origin>) -> bool {
+    let mut origins = headers.get_all(header::ORIGIN).iter();
+    let Some(origin) = origins.next() else {
+        return true;
+    };
+    if origins.next().is_some() {
+        return false;
+    }
+    origin
+        .to_str()
+        .ok()
+        .and_then(|raw| {
+            let (_, authority) = raw.split_once("://")?;
+            if authority.contains(['/', '?', '#', '@', '\\']) || authority.ends_with(':') {
+                return None;
+            }
+            authority.parse::<Authority>().ok()?;
+            Url::parse(raw).ok()
+        })
+        .is_some_and(|url| {
+            let origin = url.origin();
+            origin.is_tuple() && Some(&origin) == expected
+        })
+}
+
+#[derive(Clone)]
+struct McpServer {
+    state: AppState,
+}
+
+impl ServerHandler for McpServer {
+    fn get_info(&self) -> ServerConfig {
+        ServerConfig::new(ServerCapabilities::builder().enable_tools().build()).with_server_info(
+            Implementation::new("soika", env!("CARGO_PKG_VERSION"))
+                .with_title(self.state.config.organization_name.clone()),
+        )
+    }
+
+    fn supported_protocol_versions(&self) -> Cow<'static, [ProtocolVersion]> {
+        Cow::Borrowed(&[
+            ProtocolVersion::V_2025_03_26,
+            ProtocolVersion::V_2025_06_18,
+            ProtocolVersion::V_2025_11_25,
+            ProtocolVersion::V_2026_07_28,
+        ])
+    }
+
+    async fn list_tools(
+        &self,
+        _request: Option<PaginatedRequestParams>,
+        context: RequestContext<RoleServer>,
+    ) -> Result<ListToolsResult, ErrorData> {
+        principal(&context)?;
+        Ok(ListToolsResult::default())
+    }
+}
+
+fn principal(context: &RequestContext<RoleServer>) -> Result<ApiTokenPrincipal, ErrorData> {
+    context
+        .extensions
+        .get::<Parts>()
+        .and_then(|parts| parts.extensions.get::<ApiTokenPrincipal>())
+        .copied()
+        .ok_or_else(|| ErrorData::internal_error("authenticated API token required", None))
+}

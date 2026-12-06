@@ -211,6 +211,7 @@ pub fn build(state: AppState) -> Router {
         ))
         .merge(ingest_routes)
         .merge(android_routes)
+        .merge(api::mcp::router(state.clone()))
         .nest_service("/v1", api::public_v1::router(state.clone()));
 
     let auth_routes = Router::new()
