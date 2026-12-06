@@ -3,6 +3,7 @@
 //! These types carry **no** persistence concerns (no `sqlx`); adapters map
 //! to/from them. They are the currency of the port traits in [`crate::ports`].
 
+mod api_token;
 pub mod config_file;
 mod event;
 mod invite;
@@ -17,6 +18,7 @@ pub mod stacktrace;
 mod team;
 mod user;
 
+pub use api_token::{ApiToken, ApiTokenPrincipal, TokenLifetime, TokenMode, TokenScope};
 pub use event::Event;
 pub use invite::Invite;
 pub use issue::{Issue, IssueStatus, MuteSpec};

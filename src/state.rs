@@ -37,6 +37,7 @@ pub struct AppState {
     pub invites: Arc<dyn InviteRepository>,
     /// WebAuthn credentials (passkeys) registered by users.
     pub passkeys: Arc<dyn PasskeyRepository>,
+    pub public_api_tokens: crate::public_api_tokens::PublicApiTokens,
     pub notifications: Arc<dyn crate::ports::NotificationRepository>,
     pub settings: Arc<dyn SettingsRepository>,
     pub alertmanager: Arc<crate::alertmanager::Alertmanager>,

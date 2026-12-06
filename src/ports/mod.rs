@@ -38,6 +38,9 @@ pub use user::{NewUser, UserRepository, UserUpdate};
 mod auth_challenge;
 pub use auth_challenge::AuthChallengeRepository;
 
+mod api_token;
+pub use api_token::{ApiTokenRepository, NewApiToken, StoredApiTokenCredential};
+
 mod notifications;
 pub use notifications::NotificationRepository;
 
