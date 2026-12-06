@@ -715,7 +715,7 @@ passkeys and previous sessions. Effective Owners retain the documented fallback.
 
 ## Public API deployment
 
-Set `PUBLIC_API_ENABLED=true` and restart Soika to enable `/api/v1`, `/api/mcp`,
+Set `PUBLIC_API_ENABLED=true` and restart Soika to enable `/api/v1`
 and token lifecycle operations. The default is `false`. While disabled, these
 endpoints return HTTP 404. Stored tokens keep their original expiry times.
 
@@ -773,6 +773,12 @@ or the rotation response, rotate again while the token is active. If the token
 has expired or been revoked, issue a replacement within the current policy.
 
 ### Connect an MCP client
+
+Set `MCP_ENABLED=true` and `PUBLIC_API_ENABLED=true`, then restart Soika.
+`MCP_ENABLED` defaults to `false`. If either flag is off, `/api/mcp` returns
+HTTP 404. Open **Admin**, then **Service settings**, to see the current MCP
+status and any deployment setting that prevents access. The status is read-only
+and stays visible when the public API is disabled.
 
 Set the client transport to Streamable HTTP and use `/api/mcp` on the
 configured `BASE_URL`. Send `Authorization: Bearer <token>` on every request.

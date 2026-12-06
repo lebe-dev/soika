@@ -13,9 +13,12 @@ responses. Sessions are not kept: every request is handled independently, so a
 client needs no session ID. The server advertises these protocol revisions:
 `2025-03-26`, `2025-06-18`, `2025-11-25`, and `2026-07-28`.
 
-`PUBLIC_API_ENABLED` gates the endpoint. When disabled, authentication answers
-`404`. When enabled, `/api/mcp` and `/api/v1` share one bearer authentication
-middleware:
+`/api/mcp` requires both `MCP_ENABLED` and `PUBLIC_API_ENABLED`. `MCP_ENABLED`
+defaults to `false`. If either flag is off, the route returns HTTP 404 before
+authenticating the request. The admin settings response reports the effective
+MCP availability and both flag values even when the public API is disabled.
+
+When enabled, `/api/mcp` and `/api/v1` share bearer authentication middleware.
 
 - The token is read from a single `Authorization: Bearer` header.
 - `state.public_api_tokens.authenticate` resolves it to an

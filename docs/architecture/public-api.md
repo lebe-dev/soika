@@ -13,9 +13,9 @@ resource. The database applies scope filters before selecting a page. Directory
 and membership pages select only the fields in the response. Event lists select
 metadata, and event details return the captured payload.
 
-The MCP endpoint at `/api/mcp` reuses the same flag, bearer authentication
-middleware, principal, and operations. See the [MCP architecture](mcp.md) for
-its transport, catalog, and permission discovery.
+The MCP endpoint at `/api/mcp` also requires `MCP_ENABLED`. It shares bearer
+authentication middleware, principals, and operations with `/api/v1`. See the
+[MCP architecture](mcp.md) for its transport, catalog, and permission discovery.
 
 Renaming and triage recheck ownership and availability under a PostgreSQL row
 lock or a SQLite write lock. Contributor writes check the stored instance role
