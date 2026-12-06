@@ -66,7 +66,7 @@ impl From<(User, TeamRole)> for MemberView {
 }
 
 #[derive(Serialize)]
-pub(super) struct UserView {
+pub(crate) struct UserView {
     id: Id,
     email: String,
     display_name: String,

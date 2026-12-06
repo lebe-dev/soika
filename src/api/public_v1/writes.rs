@@ -5,15 +5,21 @@ use axum::http::{StatusCode, request::Parts};
 use axum::response::Response;
 use serde::{Deserialize, de::DeserializeOwned};
 
-use super::views::{IssueView, MemberView, ProjectView, TeamView};
+use super::views::{IssueView, MemberView, ProjectView, TeamView, UserView};
 use super::{ApiError, ApiPath, scoped_project, scoped_team};
 use crate::api::issues::MuteRequest;
 use crate::api::projects::{generate_dsn_key, json_error};
 use crate::api::teams::validate_team_name;
+use crate::auth::handlers::{normalize_email, require_email_login, validate_password};
+use crate::auth::{email_domain_allowed, hash_password};
 use crate::config_sync::require_ui_management;
-use crate::domain::{ApiTokenPrincipal, Id, TeamRole, TokenMode, TokenScope, User, slugify};
+use crate::domain::config_file::ManagementSource;
+use crate::domain::{
+    ApiTokenPrincipal, AuthProvider, Id, InstanceRole, TeamRole, TokenMode, TokenScope, User,
+    UserStatus, normalize_display_name, slugify,
+};
 use crate::error::{Error, Result};
-use crate::ports::{IssueTriage, NewProject};
+use crate::ports::{IssueTriage, NewProject, NewUser};
 use crate::state::AppState;
 
 pub(super) struct ReadWriteToken(ApiTokenPrincipal);
@@ -30,9 +36,7 @@ impl FromRequestParts<AppState> for ReadWriteToken {
             .get::<ApiTokenPrincipal>()
             .copied()
             .ok_or_else(|| Error::internal("public API principal missing"))?;
-        if principal.mode != TokenMode::ReadWrite {
-            return Err(Error::Forbidden("read-write token required".into()).into());
-        }
+        require_read_write(principal)?;
         Ok(Self(principal))
     }
 }
@@ -57,6 +61,13 @@ impl<T: DeserializeOwned> FromRequest<AppState> for ApiJson<T> {
                 json_error(status, "invalid JSON request body")
             })
     }
+}
+
+fn require_read_write(principal: ApiTokenPrincipal) -> Result<()> {
+    if principal.mode != TokenMode::ReadWrite {
+        return Err(Error::Forbidden("read-write token required".into()));
+    }
+    Ok(())
 }
 
 fn require_instance(principal: ApiTokenPrincipal) -> Result<()> {
@@ -99,6 +110,84 @@ pub(super) struct NameRequest {
 pub(super) struct CreateProjectRequest {
     name: String,
     slug: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct CreateUserRequest {
+    email: String,
+    display_name: String,
+    password: Option<String>,
+}
+
+pub(super) async fn create_user(
+    ReadWriteToken(principal): ReadWriteToken,
+    State(state): State<AppState>,
+    ApiJson(body): ApiJson<CreateUserRequest>,
+) -> std::result::Result<(StatusCode, Json<UserView>), ApiError> {
+    let user = create_user_operation(&state, principal, body).await?;
+    Ok((StatusCode::CREATED, Json(user)))
+}
+
+pub(crate) async fn create_user_operation(
+    state: &AppState,
+    principal: ApiTokenPrincipal,
+    body: CreateUserRequest,
+) -> Result<UserView> {
+    require_read_write(principal)?;
+    require_instance(principal)?;
+    let email = normalize_email(&body.email)?;
+    if state.config.admin_users.contains(&email) {
+        return Err(Error::Forbidden(
+            "email grants instance Owner access".into(),
+        ));
+    }
+    let display_name = normalize_display_name(&body.display_name)?;
+    let (auth_provider, status, password_hash) = if let Some(provider) = &state.oidc {
+        if body.password.is_some() {
+            return Err(Error::validation("omit the password when SSO is enabled"));
+        }
+        if !email_domain_allowed(&email, provider.allowed_email_domains()) {
+            return Err(Error::Forbidden("email domain is not allowed".into()));
+        }
+        let status = if provider.require_approval() {
+            UserStatus::Pending
+        } else {
+            UserStatus::Active
+        };
+        (AuthProvider::Oidc, status, String::new())
+    } else {
+        require_email_login(state)?;
+        let password = body
+            .password
+            .as_deref()
+            .ok_or_else(|| Error::validation("password is required for a local account"))?;
+        validate_password(password)?;
+        (
+            AuthProvider::Local,
+            UserStatus::Active,
+            hash_password(password)?,
+        )
+    };
+    let account = NewUser {
+        email,
+        display_name,
+        password_hash,
+        instance_role: InstanceRole::Member,
+        auth_provider,
+        status,
+    };
+    let result = if state.config.management.team_source == ManagementSource::Yaml {
+        state.users.create_without_team_admin_grant(account).await
+    } else {
+        state.users.create(account).await
+    };
+    let user = result.map_err(|error| match error {
+        Error::Conflict(_) => Error::Conflict("an account with this email already exists".into()),
+        error => error,
+    })?;
+    tracing::info!(token_id = %principal.id, user_id = %user.id, "public API created user");
+    Ok(user.into())
 }
 
 pub(super) async fn create_team(

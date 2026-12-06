@@ -185,7 +185,7 @@ pub struct AcceptInviteRequest {
 // Validation helpers
 // ---------------------------------------------------------------------------
 
-fn normalize_email(email: &str) -> Result<String, Error> {
+pub(crate) fn normalize_email(email: &str) -> Result<String, Error> {
     let e = email.trim().to_ascii_lowercase();
     if e.len() > 254
         || e.chars().any(|c| c.is_whitespace() || c.is_control())
@@ -198,7 +198,7 @@ fn normalize_email(email: &str) -> Result<String, Error> {
     Ok(e)
 }
 
-fn validate_password(password: &str) -> Result<(), Error> {
+pub(crate) fn validate_password(password: &str) -> Result<(), Error> {
     if password.len() < 8 {
         return Err(Error::validation("password must be at least 8 characters"));
     }
@@ -544,8 +544,8 @@ pub async fn accept_invite(
 // Shared logic
 // ---------------------------------------------------------------------------
 
-/// Gate every anonymous password flow, including registration and invites.
-fn require_email_login(state: &AppState) -> Result<(), Error> {
+/// Require email sign-in for local password flows.
+pub(crate) fn require_email_login(state: &AppState) -> Result<(), Error> {
     if !state.config.email_login_enabled {
         return Err(Error::Forbidden(
             "email/password sign-in is disabled".into(),
