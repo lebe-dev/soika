@@ -27,6 +27,8 @@ pub struct ManagementSettings {
     pub default_team_ids: Vec<super::Id>,
     pub notification_source: ManagementSource,
     pub public_api: PublicApiSettings,
+    #[serde(skip)]
+    pub mcp_enabled: bool,
     pub project_orphan_policy: OrphanPolicy,
     pub team_orphan_policy: OrphanPolicy,
 }
@@ -40,6 +42,7 @@ impl Default for ManagementSettings {
             default_team_ids: Vec::new(),
             notification_source: ManagementSource::Ui,
             public_api: PublicApiSettings::default(),
+            mcp_enabled: false,
             project_orphan_policy: OrphanPolicy::Readonly,
             team_orphan_policy: OrphanPolicy::Readonly,
         }

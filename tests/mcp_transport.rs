@@ -79,12 +79,11 @@ impl Fixture {
         }
     }
 
-    fn router(&self, enabled: bool) -> Router {
+    fn router(&self, public_api_enabled: bool, mcp_enabled: bool) -> Router {
         let mut state = self.state.clone();
-        Arc::make_mut(&mut state.config)
-            .management
-            .public_api
-            .enabled = enabled;
+        let management = &mut Arc::make_mut(&mut state.config).management;
+        management.public_api.enabled = public_api_enabled;
+        management.mcp_enabled = mcp_enabled;
         router::build(state)
     }
 
@@ -143,7 +142,7 @@ fn initialize(version: &str, token: Option<&str>) -> Request<Body> {
 async fn mcp_rejects_an_invalid_tools_cursor() {
     let fixture = Fixture::new().await;
     let token = fixture.token(false).await;
-    let app = fixture.router(true);
+    let app = fixture.router(true, true);
     let request = post(
         json!({
             "jsonrpc": "2.0",
@@ -161,7 +160,7 @@ async fn mcp_rejects_an_invalid_tools_cursor() {
 #[tokio::test]
 async fn mcp_rejects_invalid_request_headers_before_authentication() {
     let fixture = Fixture::new().await;
-    let app = fixture.router(true);
+    let app = fixture.router(true, true);
 
     let mut origin = initialize("2025-11-25", None);
     origin
@@ -187,7 +186,7 @@ async fn send(app: &Router, request: Request<Body>) -> (StatusCode, HeaderMap, V
 async fn mcp_negotiates_stateless_protocol_revisions() {
     let fixture = Fixture::new().await;
     let token = fixture.token(false).await;
-    let app = fixture.router(true);
+    let app = fixture.router(true, true);
     let secret = Some(token.secret.as_str());
 
     for version in ["2025-03-26", "2025-06-18", "2025-11-25"] {
@@ -262,19 +261,76 @@ async fn mcp_negotiates_stateless_protocol_revisions() {
 }
 
 #[tokio::test]
-async fn mcp_checks_the_feature_flag_and_authenticates_each_request() {
+async fn mcp_endpoint_and_admin_status_follow_deployment_flags() {
     let fixture = Fixture::new().await;
     let token = fixture.token(false).await;
-    let enabled = fixture.router(true);
-    let disabled = fixture.router(false);
+    let state = &fixture.state;
+    let (_, session) = start_session(&*state.sessions, &*state.clock, &state.config, fixture.user)
+        .await
+        .unwrap();
+    let cookie = session.split(';').next().unwrap();
+
+    for (public_api_enabled, mcp_enabled, available) in [
+        (false, false, false),
+        (false, true, false),
+        (true, false, false),
+        (true, true, true),
+    ] {
+        let app = fixture.router(public_api_enabled, mcp_enabled);
+        let expected = json!({
+            "available": available,
+            "configured_enabled": mcp_enabled,
+            "public_api_enabled": public_api_enabled,
+        });
+        for (path, pointer) in [
+            ("/api/settings", "/mcp"),
+            ("/api/config", "/admin/settings/mcp"),
+        ] {
+            let request = Request::builder()
+                .uri(path)
+                .header(header::COOKIE, cookie)
+                .body(Body::empty())
+                .unwrap();
+            let (status, _, body) = send(&app, request).await;
+            assert_eq!(status, StatusCode::OK, "{path}: {body}");
+            assert_eq!(body.pointer(pointer), Some(&expected), "{path}: {body}");
+        }
+
+        let request = Request::builder()
+            .uri("/api/v1/projects")
+            .header(header::AUTHORIZATION, format!("Bearer {}", token.secret))
+            .body(Body::empty())
+            .unwrap();
+        let rest_status = if public_api_enabled {
+            StatusCode::OK
+        } else {
+            StatusCode::NOT_FOUND
+        };
+        assert_eq!(send(&app, request).await.0, rest_status);
+
+        if available {
+            let request = initialize("2025-11-25", Some(&token.secret));
+            assert_eq!(send(&app, request).await.0, StatusCode::OK);
+            continue;
+        }
+
+        for secret in [Some(token.secret.as_str()), None] {
+            let mut request = initialize("2025-11-25", secret);
+            request
+                .headers_mut()
+                .insert(header::ORIGIN, "https://other.example.com".parse().unwrap());
+            assert_eq!(send(&app, request).await.0, StatusCode::NOT_FOUND);
+        }
+    }
+}
+
+#[tokio::test]
+async fn mcp_authenticates_each_request() {
+    let fixture = Fixture::new().await;
+    let token = fixture.token(false).await;
+    let enabled = fixture.router(true, true);
     let secret = Some(token.secret.as_str());
 
-    for secret in [secret, None] {
-        assert_eq!(
-            send(&disabled, initialize("2025-11-25", secret)).await.0,
-            StatusCode::NOT_FOUND
-        );
-    }
     assert_eq!(
         send(&enabled, initialize("2025-11-25", secret)).await.0,
         StatusCode::OK
@@ -331,7 +387,7 @@ async fn mcp_checks_the_feature_flag_and_authenticates_each_request() {
 async fn mcp_checks_origin_against_the_public_origin() {
     let fixture = Fixture::new().await;
     let token = fixture.token(false).await;
-    let app = fixture.router(true);
+    let app = fixture.router(true, true);
     let secret = Some(token.secret.as_str());
     for (origin, expected) in [
         ("https://soika.example.com", StatusCode::OK),

@@ -14,6 +14,7 @@ use axum::extract::{Request, State};
 use axum::http::{HeaderMap, StatusCode, header, request::Parts, uri::Authority};
 use axum::middleware::{Next, from_fn_with_state};
 use axum::response::Response;
+use axum::routing::any;
 use openidconnect::url::{Origin, Url};
 use rmcp::model::{
     CallToolRequestParams, CallToolResponse, Implementation, ListToolsResult,
@@ -29,6 +30,13 @@ use crate::domain::ApiTokenPrincipal;
 use crate::state::AppState;
 
 pub(crate) fn router(state: AppState) -> Router<AppState> {
+    if !state.config.mcp_available() {
+        return Router::new().route(
+            "/mcp",
+            any(|| async { json_error(StatusCode::NOT_FOUND, "MCP endpoint not found") }),
+        );
+    }
+
     let public_url = Url::parse(&state.config.base_url)
         .ok()
         .filter(|url| matches!(url.scheme(), "http" | "https"));
@@ -48,14 +56,10 @@ pub(crate) fn router(state: AppState) -> Router<AppState> {
         Arc::new(NeverSessionManager::default()),
         config,
     );
-    let enabled = state.config.management.public_api.enabled;
-    let router = Router::new()
+    Router::new()
         .route_service("/mcp", service)
-        .layer(from_fn_with_state(state, public_v1::authenticate));
-    if !enabled {
-        return router;
-    }
-    router.layer(from_fn_with_state(public_origin, verify_request_headers))
+        .layer(from_fn_with_state(state, public_v1::authenticate))
+        .layer(from_fn_with_state(public_origin, verify_request_headers))
 }
 
 async fn verify_request_headers(

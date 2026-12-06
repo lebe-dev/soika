@@ -70,6 +70,7 @@ impl Fixture {
             service_deploy_url: None,
         };
         config.management.public_api.enabled = true;
+        config.management.mcp_enabled = true;
         let state = build_state(common::test_db().await, config).unwrap();
         let user = state
             .users

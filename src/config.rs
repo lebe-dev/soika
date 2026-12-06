@@ -503,6 +503,10 @@ impl std::fmt::Debug for Config {
 }
 
 impl Config {
+    pub(crate) fn mcp_available(&self) -> bool {
+        self.management.mcp_enabled && self.management.public_api.enabled
+    }
+
     /// Load configuration from environment variables, applying defaults.
     ///
     /// Returns `Error::Validation` if a required variable (`SECRET_KEY`) is
@@ -1060,6 +1064,7 @@ fn management_from_env() -> Result<crate::domain::config_file::ManagementSetting
             enabled: parse_bool(&env_or("PUBLIC_API_ENABLED", "false")),
             policy_source: source("PUBLIC_API_POLICY_SOURCE")?,
         },
+        mcp_enabled: parse_bool(&env_or("MCP_ENABLED", "false")),
         project_orphan_policy: policy("PROJECT_ORPHAN_POLICY")?,
         team_orphan_policy: policy("TEAM_ORPHAN_POLICY")?,
     })
@@ -1410,6 +1415,7 @@ mod tests {
         let _guard = ENV_LOCK.lock().unwrap();
         let keys = [
             "PUBLIC_API_ENABLED",
+            "MCP_ENABLED",
             "PUBLIC_API_POLICY_SOURCE",
             "PROJECT_MANAGEMENT_SOURCE",
             "TEAM_MANAGEMENT_SOURCE",
@@ -1433,6 +1439,14 @@ mod tests {
         }
         let enabled = management_from_env();
         unsafe {
+            std::env::set_var("MCP_ENABLED", "true");
+        }
+        let mcp_enabled = management_from_env();
+        unsafe {
+            std::env::set_var("MCP_ENABLED", "false");
+        }
+        let mcp_disabled = management_from_env();
+        unsafe {
             std::env::set_var("PUBLIC_API_POLICY_SOURCE", "env");
         }
         let invalid = management_from_env();
@@ -1447,6 +1461,7 @@ mod tests {
 
         let defaults = defaults.unwrap();
         assert!(!defaults.public_api.enabled);
+        assert!(!defaults.mcp_enabled);
         assert_eq!(defaults.public_api.policy_source, ManagementSource::Ui);
         let yaml = yaml.unwrap();
         assert!(!yaml.public_api.enabled);
@@ -1455,6 +1470,9 @@ mod tests {
         assert_eq!(yaml.team_source, ManagementSource::Ui);
         let enabled = enabled.unwrap();
         assert!(enabled.public_api.enabled);
+        assert!(!enabled.mcp_enabled);
+        assert!(mcp_enabled.unwrap().mcp_enabled);
+        assert!(!mcp_disabled.unwrap().mcp_enabled);
         assert_eq!(enabled.public_api.policy_source, ManagementSource::Ui);
         assert_eq!(enabled.project_source, ManagementSource::Yaml);
         assert_eq!(enabled.team_source, ManagementSource::Yaml);
