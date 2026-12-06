@@ -33,12 +33,21 @@ pub struct UserUpdate {
     pub status: Option<UserStatus>,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum AccountCreation {
+    Regular,
+    InitialOwner,
+    RejectTeamAdminGrant,
+}
+
 /// CRUD + lookups for users.
 #[async_trait]
 pub trait UserRepository: Send + Sync {
     /// Atomically create the account and Contributor memberships in the currently
     /// configured default teams. Defaults are never applied to existing users.
     async fn create(&self, new: NewUser) -> Result<User>;
+    /// Create an account if its email has no configured team Admin grant.
+    async fn create_without_team_admin_grant(&self, new: NewUser) -> Result<User>;
     /// Create the first stored Owner only; check and insert share a write lock.
     async fn create_initial_owner(&self, new: NewUser) -> Result<User>;
     async fn find_by_id(&self, id: Id) -> Result<Option<User>>;

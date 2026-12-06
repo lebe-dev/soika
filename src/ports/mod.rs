@@ -35,6 +35,7 @@ pub use project::{NewProject, ProjectRepository, ProjectUpdate};
 pub use session::SessionRepository;
 pub use settings::SettingsRepository;
 pub use team::TeamRepository;
+pub(crate) use user::AccountCreation;
 pub use user::{NewUser, UserRepository, UserUpdate};
 
 mod auth_challenge;

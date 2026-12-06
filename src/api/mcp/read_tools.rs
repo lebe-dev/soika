@@ -1,12 +1,13 @@
-use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
 use super::catalog::ReadOperation;
+use super::tools::{decode, encode};
 use crate::api::public_v1::read_operations::{
     self, DEFAULT_LIMIT, IssueQuery, MAX_LIMIT, PageQuery,
 };
 use crate::domain::{ApiTokenPrincipal, Id};
-use crate::error::{Error, Result};
+use crate::error::Result;
 use crate::state::AppState;
 
 pub(super) fn input_schema(operation: ReadOperation) -> Map<String, Value> {
@@ -172,12 +173,4 @@ pub(super) async fn call(
         }
         ListUsers => encode(read_operations::users(state, principal, decode(args)?).await?),
     }
-}
-
-fn decode<T: DeserializeOwned>(arguments: Value) -> Result<T> {
-    serde_json::from_value(arguments).map_err(|_| Error::validation("invalid tool arguments"))
-}
-
-fn encode(value: impl Serialize) -> Result<Value> {
-    Ok(serde_json::to_value(value)?)
 }
