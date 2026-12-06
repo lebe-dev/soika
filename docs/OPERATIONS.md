@@ -752,6 +752,23 @@ public_api:
 If projects or teams also use YAML management, include their resource sections
 in the same file. Restart Soika to apply YAML policy changes.
 
+### Issue and rotate tokens
+
+Open **API Tokens** in the instance, team, or project settings. Choose a
+lifetime of 7, 30, or 90 days, or enter a positive custom duration. Choose
+**Never** for a token without an expiry. A token stops working when it expires
+or you revoke it.
+
+Copy the token secret when you issue or rotate it. Store the secret in your
+integration's credential store. Soika shows it once and keeps only a salted
+hash.
+
+If you lose a secret for an active token, confirm a rotation in **API Tokens**.
+Rotation immediately invalidates the existing secret and keeps the original
+expiry. Update the integration with the new secret. If you lose the new secret
+or the rotation response, rotate again while the token is active. If the token
+has expired or been revoked, issue a replacement within the current policy.
+
 ## SPA configuration API
 
 `GET /api/config` returns the public sign-in policy and, for a signed-in

@@ -40,6 +40,26 @@ pub struct IssuanceSettings {
     pub local_policy: IssuancePolicy,
     pub effective_policy: EffectiveIssuancePolicy,
     pub inherited_restrictions: IssuanceRestrictions,
+    #[serde(skip)]
+    pub(crate) access: ScopeAccess,
+}
+
+impl IssuanceSettings {
+    pub(crate) fn can_issue(&self, mode: TokenMode) -> bool {
+        match mode {
+            TokenMode::ReadOnly => self.can_issue_read_only,
+            TokenMode::ReadWrite => self.can_issue_read_write,
+        }
+    }
+
+    pub(crate) fn require_issuance(&self, mode: TokenMode) -> Result<()> {
+        if !self.can_issue(mode) {
+            return Err(Error::Forbidden(
+                "token issuance is restricted by policy".into(),
+            ));
+        }
+        Ok(())
+    }
 }
 
 pub(crate) struct ResolvedYamlPolicy {
@@ -216,6 +236,7 @@ pub async fn issuance_settings(
         local_policy,
         effective_policy,
         inherited_restrictions,
+        access: context.access,
     })
 }
 
@@ -225,17 +246,9 @@ pub async fn require_issuance(
     scope: TokenScope,
     mode: TokenMode,
 ) -> Result<()> {
-    let settings = issuance_settings(state, user, scope).await?;
-    let permitted = match mode {
-        TokenMode::ReadOnly => settings.can_issue_read_only,
-        TokenMode::ReadWrite => settings.can_issue_read_write,
-    };
-    if !permitted {
-        return Err(Error::Forbidden(
-            "token issuance is restricted by policy".into(),
-        ));
-    }
-    Ok(())
+    issuance_settings(state, user, scope)
+        .await?
+        .require_issuance(mode)
 }
 
 pub async fn set_issuance_policy(

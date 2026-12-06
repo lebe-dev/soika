@@ -17,6 +17,7 @@ mod mute_rules;
 mod notifications;
 mod passkeys;
 mod projects;
+mod public_api_lifecycle;
 mod public_api_policy;
 mod public_api_tokens;
 mod sessions;

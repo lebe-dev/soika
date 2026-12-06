@@ -239,6 +239,7 @@ pub fn build(state: AppState) -> Router {
         // Auth lives at the root (no SPA page collides with `/auth/*`, and the
         // OIDC redirect URL is a stable, externally-registered path).
         .merge(auth_routes)
+        .nest("/api/public-api", api::public_api_tokens::routes(&state))
         // The entire JSON API (including Sentry-compatible ingestion) lives under
         // `/api/*`, keeping the root path namespace free for SPA client routes
         // (`/teams/{id}`, `/projects/{id}`, …) which the fallback serves.
