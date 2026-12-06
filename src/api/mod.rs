@@ -11,6 +11,7 @@ pub mod issues;
 pub mod mute_rules;
 pub mod profile;
 pub mod projects;
+pub(crate) mod public_v1;
 pub mod settings;
 pub mod teams;
 

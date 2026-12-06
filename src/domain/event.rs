@@ -16,3 +16,13 @@ pub struct Event {
     pub payload: serde_json::Value,
     pub received_at: Timestamp,
 }
+
+/// Event metadata for lists that do not load the captured payload.
+#[derive(Debug, Clone)]
+pub struct EventSummary {
+    pub id: Id,
+    pub event_id: String,
+    pub issue_id: Id,
+    pub project_id: Id,
+    pub received_at: Timestamp,
+}

@@ -210,7 +210,8 @@ pub fn build(state: AppState) -> Router {
             auth::csrf::protect,
         ))
         .merge(ingest_routes)
-        .merge(android_routes);
+        .merge(android_routes)
+        .nest_service("/v1", api::public_v1::router(state.clone()));
 
     let auth_routes = Router::new()
         .route("/auth/login", post(auth::login))
