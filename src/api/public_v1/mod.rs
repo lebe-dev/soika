@@ -1,5 +1,6 @@
 //! Bearer-authenticated public routes.
 
+pub(super) mod read_operations;
 mod reads;
 mod views;
 

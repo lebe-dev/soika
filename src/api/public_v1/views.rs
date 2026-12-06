@@ -5,7 +5,7 @@ use crate::domain::{
 };
 
 #[derive(Serialize)]
-pub(super) struct ProjectView {
+pub(in crate::api) struct ProjectView {
     id: Id,
     team_id: Id,
     name: String,
@@ -30,7 +30,7 @@ impl From<Project> for ProjectView {
 }
 
 #[derive(Serialize)]
-pub(super) struct TeamView {
+pub(in crate::api) struct TeamView {
     id: Id,
     name: String,
     created_at: Timestamp,
@@ -49,7 +49,7 @@ impl From<Team> for TeamView {
 }
 
 #[derive(Serialize)]
-pub(super) struct MemberView {
+pub(in crate::api) struct MemberView {
     user_id: Id,
     display_name: String,
     role: TeamRole,
@@ -66,7 +66,7 @@ impl From<(User, TeamRole)> for MemberView {
 }
 
 #[derive(Serialize)]
-pub(super) struct UserView {
+pub(in crate::api) struct UserView {
     id: Id,
     email: String,
     display_name: String,
@@ -83,7 +83,7 @@ impl From<User> for UserView {
 }
 
 #[derive(Serialize)]
-pub(super) struct IssueView {
+pub(in crate::api) struct IssueView {
     id: Id,
     short_id: String,
     project_id: Id,
@@ -124,7 +124,7 @@ impl From<Issue> for IssueView {
 }
 
 #[derive(Serialize)]
-pub(super) struct EventView {
+pub(in crate::api) struct EventView {
     id: Id,
     event_id: String,
     issue_id: Id,
@@ -145,7 +145,7 @@ impl From<EventSummary> for EventView {
 }
 
 #[derive(Serialize)]
-pub(super) struct EventDetail {
+pub(in crate::api) struct EventDetail {
     #[serde(flatten)]
     event: EventView,
     payload: serde_json::Value,
