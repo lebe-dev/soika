@@ -30,6 +30,24 @@ Soika SHALL expose Streamable HTTP at `/api/mcp` when both `PUBLIC_API_ENABLED` 
 - **WHEN** the client connects to `/api/mcp` over Streamable HTTP
 - **THEN** the client can discover and call tools using the supported MCP protocol
 
+### Requirement: Admin settings show MCP availability
+Soika SHALL show the current MCP endpoint availability as a read-only status in the instance admin settings. Soika SHALL show the status regardless of the public API flag and identify every disabled prerequisite.
+
+#### Scenario: The public API is disabled while MCP is configured to run
+- **GIVEN** `MCP_ENABLED=true` and `PUBLIC_API_ENABLED=false`
+- **WHEN** an instance administrator opens Settings
+- **THEN** the MCP status is visible and shows that the public API is disabled
+
+#### Scenario: Both deployment flags are disabled
+- **GIVEN** both deployment flags are false
+- **WHEN** an instance administrator opens Settings
+- **THEN** the MCP status shows that MCP and the public API are disabled
+
+#### Scenario: Both deployment flags are enabled
+- **GIVEN** both deployment flags are true
+- **WHEN** an instance administrator opens Settings
+- **THEN** the MCP status shows that the endpoint is available
+
 ### Requirement: Every MCP request uses an API bearer token
 Soika SHALL authenticate each MCP request with the public API token in the `Authorization` header. Soika SHALL return HTTP 401 for a missing, invalid, expired, revoked, or superseded token on the enabled endpoint.
 

@@ -22,4 +22,5 @@
 
 ## 5. MCP deployment flag
 
-- [ ] 5.1 Add `MCP_ENABLED` with a default of `false`. Require both flags for `/api/mcp` and return HTTP 404 when either flag is false. Add `MCP_ENABLED=false` to `.env.example` and document both flags in the operator guide and architecture documentation. Extend the configuration and transport tests to cover the unset flag, an explicit `false`, a disabled public API, and both flags enabled. Verify public API v1 access with MCP disabled.
+- [x] 5.1 Add `MCP_ENABLED` with a default of `false`. Require both flags for `/api/mcp` and return HTTP 404 when either flag is false. Add `MCP_ENABLED=false` to `.env.example` and document both flags in the operator guide and architecture documentation. Extend the configuration and transport tests to cover the unset flag, an explicit `false`, a disabled public API, and both flags enabled. Verify public API v1 access with MCP disabled.
+- [x] 5.2 Show the read-only MCP status in admin settings for every combination of deployment flags. Identify any disabled prerequisites. Test that the admin settings report MCP availability while public API routes are disabled and that the UI displays the status and reasons.

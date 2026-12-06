@@ -37,3 +37,5 @@ Use the same scope and mode rules for `tools/list` and `get_permissions`. Includ
 ## Deployment
 
 Set `PUBLIC_API_ENABLED=true` and `MCP_ENABLED=true` and restart Soika to enable MCP. `MCP_ENABLED` defaults to `false` and controls `/api/mcp` only. Disabling `PUBLIC_API_ENABLED` suspends both interfaces. Both flags preserve existing tokens and their expiry. The change requires no database migration.
+
+The admin settings report MCP availability from the same deployment settings as the endpoint. Keep the status visible when either flag is off. Show which prerequisites the deployment configuration disables.
