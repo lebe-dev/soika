@@ -54,6 +54,9 @@ the state field, the wiring for both backends, and contract tests in
 `src/router.rs` is the single source of route wiring. Keep cookie-authenticated
 API CORS separate from the permissive DSN-authenticated ingestion routes.
 
+System, Sentry, public API, and MCP architecture are described in
+[docs/architecture](docs/architecture/README.md).
+
 ## Database changes
 
 The backends, data model, migrations and write-concurrency rules are described
