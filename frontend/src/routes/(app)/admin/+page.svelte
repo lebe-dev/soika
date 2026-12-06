@@ -31,6 +31,7 @@
   import AuthenticationPanel from '$lib/components/authentication-panel.svelte';
   import ManagementCard from '$lib/components/management-card.svelte';
   import ManagedConfigBanner from '$lib/components/managed-config-banner.svelte';
+  import ApiTokens from '$lib/components/api-tokens.svelte';
   import DefaultTeams from '$lib/components/default-teams.svelte';
   import Info from '@lucide/svelte/icons/info';
   import InfoTip from '$lib/components/info-tip.svelte';
@@ -446,6 +447,7 @@
           </Button>
           <Button variant="ghost" onclick={reset} disabled={!dirty || saving}>{$t('reset')}</Button>
         </div>
+        <ApiTokens scope={{ kind: 'instance' }} admin />
       </Tabs.Content>
 
       <!-- Users overview: same roster layout as team members. -->
