@@ -719,6 +719,9 @@ Set `PUBLIC_API_ENABLED=true` and restart Soika to enable `/api/v1` and token
 lifecycle operations. The default is `false`. While disabled, those endpoints
 return HTTP 404. Stored tokens keep their original expiry times.
 
+See the [public API v1 reference](PUBLIC-API.md) for integration authentication,
+routes, and response fields.
+
 `PUBLIC_API_POLICY_SOURCE` defaults to `ui`, which stores issuance policies in
 the database. Set it to `yaml` to manage these policies through `CONFIG_PATH`.
 This setting applies independently of project and team management and
