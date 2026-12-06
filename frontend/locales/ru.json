@@ -649,6 +649,7 @@
   "api_token_revoke_confirm": "Отозвать токен {name}? Токен перестанет работать. Отменить отзыв нельзя.",
   "api_token_revoke_failed": "Не удалось отозвать токен API.",
   "api_token_revoked": "Отозван",
+  "api_token_expired": "Истёк {date}",
   "api_token_expires": "Истекает {date}",
   "api_token_no_expiry": "Бессрочный",
   "api_token_save_secret": "Скопируйте секрет сейчас. Он показывается только один раз.",

@@ -649,6 +649,7 @@
   "api_token_revoke_confirm": "Revoke the token {name}? This permanently disables it.",
   "api_token_revoke_failed": "Could not revoke the API token.",
   "api_token_revoked": "Revoked",
+  "api_token_expired": "Expired {date}",
   "api_token_expires": "Expires {date}",
   "api_token_no_expiry": "Never expires",
   "api_token_save_secret": "Copy this secret now. It is shown only once.",

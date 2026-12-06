@@ -311,6 +311,16 @@ async fn collections_apply_scope_and_filters_before_pagination() {
     let (_, page) = get(&app, &format!("{path}&offset=1"), &scoped.secret).await;
     assert_eq!(page["items"][0]["id"], json!(oldest));
     assert!(page["next_offset"].is_null());
+    let (_, blank) = get(
+        &app,
+        &format!(
+            "/api/v1/projects/{}/issues?level=&environment=&release=&query=",
+            project.id
+        ),
+        &scoped.secret,
+    )
+    .await;
+    assert_eq!(blank["items"].as_array().unwrap().len(), 3);
     let (status, error) = get(&app, "/api/v1/projects?offset=invalid", &scoped.secret).await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
     assert!(error["error"].is_string());

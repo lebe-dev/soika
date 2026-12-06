@@ -1,4 +1,4 @@
-use chrono::TimeDelta;
+use chrono::{Datelike, TimeDelta};
 use serde::{Deserialize, Serialize};
 
 use super::{Id, Timestamp};
@@ -65,6 +65,7 @@ impl TokenLifetime {
             Self::Never => Ok(None),
             Self::Seconds(seconds) if seconds > 0 => TimeDelta::try_seconds(seconds)
                 .and_then(|duration| now.checked_add_signed(duration))
+                .filter(|expiry| expiry.year() <= 9999)
                 .map(Some)
                 .ok_or("token TTL is out of range"),
             Self::Seconds(_) => Err("token TTL must be positive"),
@@ -97,4 +98,22 @@ pub struct ApiTokenPrincipal {
     pub id: Id,
     pub scope: TokenScope,
     pub mode: TokenMode,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use chrono::TimeZone;
+
+    #[test]
+    fn lifetime_rejects_non_rfc3339_years() {
+        let now = chrono::Utc.with_ymd_and_hms(2026, 1, 1, 0, 0, 0).unwrap();
+        assert!(
+            TokenLifetime::Seconds(6_000_000_000_000)
+                .expiry(now)
+                .is_err()
+        );
+        assert!(TokenLifetime::Seconds(3600).expiry(now).is_ok());
+        assert!(TokenLifetime::Never.expiry(now).unwrap().is_none());
+    }
 }

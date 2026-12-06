@@ -347,3 +347,22 @@ it('shows inherited restrictions, saves allowed local changes, and refreshes tok
   expect(button('Revoke').disabled).toBe(false);
   expect(button('Rotate').closest('[data-managed-readonly]')).toBeNull();
 });
+
+it('shows expired status for past expiry and keeps a revoked token visible if refresh fails', async () => {
+  await render(
+    { kind: 'team', id: 'team-id' },
+    {
+      tokens: [{ ...token, expires_at: '2020-01-01T00:00:00Z', can_rotate: false }]
+    }
+  );
+  expect(target.textContent).toContain('Expired');
+  expect(target.textContent).not.toContain('Expires');
+
+  vi.stubGlobal('confirm', vi.fn().mockReturnValue(true));
+  request.mockImplementationOnce(async () => new Response(null, { status: 204 }));
+  request.mockImplementationOnce(async () => new Response('boom', { status: 500 }));
+  button('Revoke').click();
+  await vi.waitFor(() => expect(target.textContent).toContain('request failed with status 500'));
+  expect(target.textContent).toContain('Reporter');
+  expect(target.textContent).toContain('Revoked');
+});

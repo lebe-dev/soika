@@ -174,6 +174,11 @@
     }
   }
 
+  function isExpired(expiresAt: string) {
+    const time = Date.parse(expiresAt);
+    return !Number.isNaN(time) && time <= Date.now();
+  }
+
   async function revoke(token: PublicApiToken) {
     if (view.kind !== 'ready' || actionsDisabled || !token.can_revoke) return;
     if (!confirm($t('api_token_revoke_confirm', { values: { name: token.name } }))) return;
@@ -183,7 +188,16 @@
     try {
       await publicApiTokens.revoke(scope, token.id, signal);
       if (signal.aborted) return;
-      current.tokens = current.tokens.filter((existing) => existing.id !== token.id);
+      current.tokens = current.tokens.map((existing) =>
+        existing.id === token.id
+          ? {
+              ...existing,
+              revoked_at: new Date().toISOString(),
+              can_rotate: false,
+              can_revoke: false
+            }
+          : existing
+      );
     } catch (err) {
       if (!signal.aborted) actionError = errorMessage(err, $t('api_token_revoke_failed'));
       busy = false;
@@ -236,6 +250,7 @@
                 id={`${fieldId}-name`}
                 name="token_name"
                 bind:value={name}
+                maxlength={64}
                 required
                 autocomplete="off"
                 disabled={actionsDisabled}
@@ -316,7 +331,7 @@
                     {#if token.revoked_at}
                       {$t('api_token_revoked')}
                     {:else if token.expires_at}
-                      {$t('api_token_expires', {
+                      {$t(isExpired(token.expires_at) ? 'api_token_expired' : 'api_token_expires', {
                         values: { date: formatDateTime(token.expires_at, undefined, $locale) }
                       })}
                     {:else}

@@ -137,12 +137,13 @@ pub(super) async fn issues(
         SortOrder::LastSeen => IssueSort::LastSeen,
         SortOrder::EventCount => IssueSort::EventCount,
     };
+    let blank_to_none = |value: Option<String>| value.filter(|v| !v.trim().is_empty());
     let filter = IssueFilter {
         status: query.status,
-        level: query.level,
-        environment: query.environment,
-        release: query.release,
-        query: query.query,
+        level: blank_to_none(query.level),
+        environment: blank_to_none(query.environment),
+        release: blank_to_none(query.release),
+        query: blank_to_none(query.query),
         limit: Some(page.limit + 1),
         offset: Some(page.offset),
         sort,
