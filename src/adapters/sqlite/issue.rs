@@ -462,7 +462,7 @@ impl IssueRepository for SqliteIssueRepository {
             IssueSort::LastSeen => "last_seen DESC",
             IssueSort::EventCount => "event_count DESC, last_seen DESC",
         };
-        sql.push_str(&format!(" ORDER BY {order_by} LIMIT ? OFFSET ?"));
+        sql.push_str(&format!(" ORDER BY {order_by}, id DESC LIMIT ? OFFSET ?"));
 
         let mut query = sqlx::query(sqlx::AssertSqlSafe(&*sql));
         for value in binds {

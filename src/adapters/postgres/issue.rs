@@ -511,7 +511,7 @@ impl IssueRepository for PgIssueRepository {
         };
         let n = binds.len() + 2;
         sql.push_str(&format!(
-            " ORDER BY {order_by} LIMIT ${n} OFFSET ${}",
+            " ORDER BY {order_by}, id DESC LIMIT ${n} OFFSET ${}",
             n + 1
         ));
 

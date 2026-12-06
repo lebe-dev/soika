@@ -489,6 +489,18 @@ mod tests {
                 .cloned())
         }
 
+        async fn find_for_issue(
+            &self,
+            project_id: Id,
+            issue_id: Id,
+            id: Id,
+        ) -> Result<Option<Event>> {
+            Ok(self
+                .find_by_id(id)
+                .await?
+                .filter(|event| event.project_id == project_id && event.issue_id == issue_id))
+        }
+
         async fn recent_events(&self, issue_id: Id, limit: i64) -> Result<Vec<Event>> {
             Ok(self
                 .rows
@@ -498,6 +510,35 @@ mod tests {
                 .filter(|e| e.issue_id == issue_id)
                 .take(limit as usize)
                 .cloned()
+                .collect())
+        }
+
+        async fn list_summaries(
+            &self,
+            project_id: Id,
+            issue_id: Id,
+            limit: i64,
+            offset: i64,
+        ) -> Result<Vec<crate::domain::EventSummary>> {
+            let mut rows = self
+                .rows
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|event| event.project_id == project_id && event.issue_id == issue_id)
+                .map(|event| crate::domain::EventSummary {
+                    id: event.id,
+                    event_id: event.event_id.clone(),
+                    issue_id: event.issue_id,
+                    project_id: event.project_id,
+                    received_at: event.received_at,
+                })
+                .collect::<Vec<_>>();
+            rows.sort_unstable_by_key(|event| std::cmp::Reverse((event.received_at, event.id)));
+            Ok(rows
+                .into_iter()
+                .skip(offset as usize)
+                .take(limit as usize)
                 .collect())
         }
 

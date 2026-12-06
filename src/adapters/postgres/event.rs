@@ -7,7 +7,7 @@
 use super::{Db, ts};
 use crate::adapters::retry::retry_write;
 use crate::config::WritePolicy;
-use crate::domain::{Event, Id, Timestamp};
+use crate::domain::{Event, EventSummary, Id, Timestamp};
 use crate::error::Result;
 use crate::ports::{EventRepository, NewEvent};
 use async_trait::async_trait;
@@ -130,6 +130,18 @@ impl EventRepository for PgEventRepository {
         row.map(EventRow::into_domain).transpose()
     }
 
+    async fn find_for_issue(&self, project_id: Id, issue_id: Id, id: Id) -> Result<Option<Event>> {
+        let row = sqlx::query_as::<_, EventRow>(AssertSqlSafe(format!(
+            "SELECT {EVENT_COLS} FROM events WHERE id = $1 AND issue_id = $2 AND project_id = $3"
+        )))
+        .bind(id)
+        .bind(issue_id)
+        .bind(project_id)
+        .fetch_optional(&self.db)
+        .await?;
+        row.map(EventRow::into_domain).transpose()
+    }
+
     async fn recent_events(&self, issue_id: Id, limit: i64) -> Result<Vec<Event>> {
         let limit = limit.clamp(1, 500);
         // Secondary sort on id makes ordering deterministic when timestamps tie.
@@ -142,6 +154,38 @@ impl EventRepository for PgEventRepository {
         .fetch_all(&self.db)
         .await?;
         rows.into_iter().map(EventRow::into_domain).collect()
+    }
+
+    async fn list_summaries(
+        &self,
+        project_id: Id,
+        issue_id: Id,
+        limit: i64,
+        offset: i64,
+    ) -> Result<Vec<EventSummary>> {
+        let rows = sqlx::query_as::<_, (Id, String, Id, Id, Timestamp)>(
+            "SELECT id, event_id, issue_id, project_id, received_at FROM events
+             WHERE issue_id = $1 AND project_id = $2
+             ORDER BY received_at DESC, id DESC LIMIT $3 OFFSET $4",
+        )
+        .bind(issue_id)
+        .bind(project_id)
+        .bind(limit)
+        .bind(offset)
+        .fetch_all(&self.db)
+        .await?;
+        Ok(rows
+            .into_iter()
+            .map(
+                |(id, event_id, issue_id, project_id, received_at)| EventSummary {
+                    id,
+                    event_id,
+                    issue_id,
+                    project_id,
+                    received_at,
+                },
+            )
+            .collect())
     }
 
     async fn latest_for_issue(&self, issue_id: Id) -> Result<Option<Event>> {

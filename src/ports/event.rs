@@ -1,6 +1,6 @@
 //! Event repository port.
 
-use crate::domain::{Event, Id, Timestamp};
+use crate::domain::{Event, EventSummary, Id, Timestamp};
 use crate::error::Result;
 use async_trait::async_trait;
 
@@ -20,8 +20,20 @@ pub trait EventRepository: Send + Sync {
     async fn insert(&self, new: NewEvent) -> Result<Event>;
     async fn find_by_id(&self, id: Id) -> Result<Option<Event>>;
 
+    /// Fetch the payload only if the event belongs to both parents.
+    async fn find_for_issue(&self, project_id: Id, issue_id: Id, id: Id) -> Result<Option<Event>>;
+
     /// Most recent events for an issue (newest first), for the issue detail view.
     async fn recent_events(&self, issue_id: Id, limit: i64) -> Result<Vec<Event>>;
+
+    /// Page through events within both parents, newest first, without payloads.
+    async fn list_summaries(
+        &self,
+        project_id: Id,
+        issue_id: Id,
+        limit: i64,
+        offset: i64,
+    ) -> Result<Vec<EventSummary>>;
 
     /// The latest single event for an issue (issue detail default view).
     async fn latest_for_issue(&self, issue_id: Id) -> Result<Option<Event>>;
