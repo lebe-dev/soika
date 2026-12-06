@@ -1,0 +1,21 @@
+# Tasks
+
+## 1. Transport and authentication
+
+- [x] 1.1 Mount the Streamable HTTP endpoint and reuse public API token authentication. Test protocol discovery, the disabled endpoint, valid bearer tokens, missing or invalid credentials, session-only requests, expiry, revocation, rotation, and invalid origins.
+- [x] 1.2 Document the supported MCP protocol revisions, the shared API flag, and client Bearer header setup in the operator guide. Verify the setup by connecting a supported client to a running Soika instance.
+
+## 2. Public API operations
+
+- [x] 2.1 Define the route-to-tool inventory against the complete `add-public-api` v1 contract. Share public API read operations between REST and MCP. Test that the same inputs and data produce the same public fields, filters, page boundaries, and scope decisions.
+- [x] 2.2 After the v1 writes land, expose every write through the shared operations. Test matching authorization and side effects across REST and MCP. Cover Read Only tokens, project moves, YAML-managed resources, disabled projects, and protected privileges.
+- [x] 2.3 Verify one-to-one coverage with a test that compares v1 operations with MCP tool registrations. Document the available tools and their matching v1 operations.
+
+## 3. Tool and permission discovery
+
+- [x] 3.1 Filter `tools/list` by token scope and mode. Add the structured `get_permissions` result and document its fields and conditions. Test all scope and mode combinations, the absence of credentials, and direct calls with insufficient access.
+
+## 4. Integration verification
+
+- [x] 4.1 Use one token through REST and MCP against the running binary. Verify a read and an authorized write, rotate the token, verify rejection of the old secret in both interfaces, and verify that disabling the API suspends both interfaces.
+- [x] 4.2 Run the backend suite and lint with `just test-backend` and `just lint`. Run the public API repository integration tests against SQLite and PostgreSQL.

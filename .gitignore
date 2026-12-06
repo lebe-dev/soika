@@ -34,6 +34,7 @@ node_modules
 
 *.md
 !/docs/**/*.md
+!/openspec/**/*.md
 !README.md
 !DEV.md
 !LICENSE.md
