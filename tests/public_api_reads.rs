@@ -1,4 +1,6 @@
 mod common;
+#[path = "public_api_v1/mcp_permissions.rs"]
+mod mcp_permissions;
 #[path = "public_api_v1/mcp_reads.rs"]
 mod mcp_reads;
 #[path = "public_api_v1/writes.rs"]
@@ -187,6 +189,33 @@ async fn get(app: &Router, uri: &str, token: &str) -> (StatusCode, Value) {
     )
     .await;
     (status, value)
+}
+
+async fn mcp_request(
+    app: &Router,
+    token: Option<&str>,
+    method: &str,
+    params: Value,
+) -> (StatusCode, HeaderMap, Value) {
+    let mut request = Request::builder()
+        .method(Method::POST)
+        .uri("/api/mcp")
+        .header(header::HOST, "localhost")
+        .header(header::CONTENT_TYPE, "application/json")
+        .header(header::ACCEPT, "application/json, text/event-stream")
+        .header("MCP-Protocol-Version", "2025-11-25");
+    if let Some(token) = token {
+        request = request.header(header::AUTHORIZATION, format!("Bearer {token}"));
+    }
+    send(
+        app,
+        request
+            .body(Body::from(
+                json!({"jsonrpc": "2.0", "id": 1, "method": method, "params": params}).to_string(),
+            ))
+            .unwrap(),
+    )
+    .await
 }
 
 #[tokio::test]

@@ -1,6 +1,7 @@
 //! Streamable HTTP transport for the public API tools.
 
 mod catalog;
+mod permissions;
 mod read_tools;
 mod tools;
 mod write_tools;

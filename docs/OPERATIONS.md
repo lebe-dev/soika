@@ -810,6 +810,8 @@ async def main():
 asyncio.run(main())
 ```
 
+See the [MCP reference](MCP.md) for tool permissions.
+
 ## SPA configuration API
 
 `GET /api/config` returns the public sign-in policy and, for a signed-in

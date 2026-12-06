@@ -1,3 +1,5 @@
+use std::iter::once;
+
 use rmcp::model::{
     CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, ErrorData,
     ListToolsResult, Tool, ToolAnnotations,
@@ -7,21 +9,26 @@ use serde::{Serialize, de::DeserializeOwned};
 use serde_json::Value;
 
 use super::catalog::{OPERATIONS, Operation, OperationId};
-use super::{read_tools, write_tools};
-use crate::domain::ApiTokenPrincipal;
+use super::{permissions, read_tools, write_tools};
+use crate::domain::{ApiTokenPrincipal, TokenScope};
 use crate::error::{Error, Result as OperationResult};
 use crate::state::AppState;
 
 pub(super) fn list(principal: ApiTokenPrincipal) -> ListToolsResult {
-    let tools = OPERATIONS
-        .iter()
-        .filter(|operation| operation.permits(principal))
-        .map(tool)
+    let tools = permitted_operations(principal)
+        .map(|operation| tool(operation, principal.scope))
+        .chain(once(permissions::tool()))
         .collect();
     ListToolsResult::with_all_items(tools)
 }
 
-fn tool(operation: &Operation) -> Tool {
+fn permitted_operations(principal: ApiTokenPrincipal) -> impl Iterator<Item = &'static Operation> {
+    OPERATIONS
+        .iter()
+        .filter(move |operation| operation.permits(principal))
+}
+
+fn tool(operation: &Operation, scope: TokenScope) -> Tool {
     let (schema, read_only) = match operation.id {
         OperationId::Read(read) => (read_tools::input_schema(read), true),
         OperationId::Write(write) => (write_tools::input_schema(write), false),
@@ -31,7 +38,7 @@ fn tool(operation: &Operation) -> Tool {
         operation.description,
         operation.method,
         operation.path,
-        operation.conditions.join(" ")
+        operation.conditions(scope).collect::<Vec<_>>().join(" ")
     );
     Tool::new(operation.name, description.trim_end().to_owned(), schema)
         .with_annotations(ToolAnnotations::new().read_only(read_only))
@@ -42,6 +49,14 @@ pub(super) async fn call(
     principal: ApiTokenPrincipal,
     request: CallToolRequestParams,
 ) -> Result<CallToolResponse, ErrorData> {
+    let args = request.arguments.unwrap_or_default();
+    if request.name == permissions::NAME {
+        return Ok(tool_result(permissions::call(
+            principal,
+            permitted_operations(principal),
+            args,
+        )));
+    }
     let Some(operation) = OPERATIONS
         .iter()
         .find(|operation| operation.name == request.name)
@@ -49,20 +64,23 @@ pub(super) async fn call(
         return Err(unknown_tool());
     };
     let result = if operation.permits(principal) {
-        let args = request.arguments.unwrap_or_default();
         match operation.id {
             OperationId::Read(read) => read_tools::call(read, state, principal, args).await,
             OperationId::Write(write) => write_tools::call(write, state, principal, args).await,
         }
     } else {
         Err(Error::Forbidden(
-            "token scope does not permit this operation".into(),
+            "token scope or mode does not permit this operation".into(),
         ))
     };
-    Ok(match result {
+    Ok(tool_result(result))
+}
+
+fn tool_result(result: OperationResult<Value>) -> CallToolResponse {
+    match result {
         Ok(value) => CallToolResult::structured(value).into(),
         Err(error) => CallToolResult::error(vec![ContentBlock::text(safe_message(error))]).into(),
-    })
+    }
 }
 
 fn unknown_tool() -> ErrorData {
