@@ -715,9 +715,9 @@ passkeys and previous sessions. Effective Owners retain the documented fallback.
 
 ## Public API deployment
 
-Set `PUBLIC_API_ENABLED=true` and restart Soika to enable `/api/v1` and token
-lifecycle operations. The default is `false`. While disabled, those endpoints
-return HTTP 404. Stored tokens keep their original expiry times.
+Set `PUBLIC_API_ENABLED=true` and restart Soika to enable `/api/v1`, `/api/mcp`,
+and token lifecycle operations. The default is `false`. While disabled, these
+endpoints return HTTP 404. Stored tokens keep their original expiry times.
 
 `PUBLIC_API_POLICY_SOURCE` defaults to `ui`, which stores issuance policies in
 the database. Set it to `yaml` to manage these policies through `CONFIG_PATH`.
@@ -768,6 +768,44 @@ Rotation immediately invalidates the existing secret and keeps the original
 expiry. Update the integration with the new secret. If you lose the new secret
 or the rotation response, rotate again while the token is active. If the token
 has expired or been revoked, issue a replacement within the current policy.
+
+### Connect an MCP client
+
+Set the client transport to Streamable HTTP and use `/api/mcp` on the
+configured `BASE_URL`. Send `Authorization: Bearer <token>` on every request.
+If the client sends an `Origin` header, use the origin from `BASE_URL`.
+If you use a reverse proxy, forward the public `Host` header to Soika.
+
+Soika supports MCP protocol revisions `2025-03-26`, `2025-06-18`,
+`2025-11-25`, and `2026-07-28`. The endpoint uses stateless requests and JSON
+responses.
+
+To list tools with the MCP Python SDK, install `mcp>=2.3,<3`. Set
+`SOIKA_API_TOKEN` in the client environment and replace the URL below with
+your endpoint. [Python SDK transport reference](https://py.sdk.modelcontextprotocol.io/client/transports/)
+
+```python
+import asyncio
+import os
+
+import httpx2
+from mcp import Client
+from mcp.client.streamable_http import streamable_http_client
+
+
+async def main():
+    headers = {"Authorization": f"Bearer {os.environ['SOIKA_API_TOKEN']}"}
+    async with httpx2.AsyncClient(headers=headers) as http:
+        transport = streamable_http_client(
+            "https://errors.example.com/api/mcp", http_client=http
+        )
+        async with Client(transport) as client:
+            result = await client.list_tools()
+            print([tool.name for tool in result.tools])
+
+
+asyncio.run(main())
+```
 
 ## SPA configuration API
 
