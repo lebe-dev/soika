@@ -24,7 +24,7 @@ their scope.
 | --- | --- | --- |
 | Project | One project and its issues and events | Triage issues and rename the project |
 | Team | One team, its members, and its current projects | Project writes, project creation in the team, and Contributor membership changes |
-| Instance | All teams and projects, and the user directory | Team and project writes, and team creation |
+| Instance | All teams and projects, and the user directory | Team and project writes, team creation, and ordinary user provisioning |
 
 When a project moves teams, the former team's tokens lose access. Tokens for
 the new team gain access.
@@ -99,6 +99,7 @@ when the corresponding mute mode is inactive.
 | `POST /teams/{team_id}/projects` | `name`, optional `slug` | `201` project |
 | `POST /teams/{team_id}/members` | `user_id` | `200` Contributor membership |
 | `DELETE /teams/{team_id}/members/{user_id}` | None | `204`, empty body |
+| `POST /users` | `email`, `display_name`, and `password` for a local account | `201` directory user |
 
 Names are strings. Soika trims whitespace and requires a nonempty result.
 Soika normalizes the optional project slug to lowercase ASCII words joined
@@ -114,6 +115,18 @@ Disabled projects reject renaming and triage.
 Adding an existing Contributor returns that membership. Removing an absent
 membership for an existing eligible user also succeeds. Both operations reject
 Admin memberships and instance administrators, including `ADMIN_USERS`.
+
+### User provisioning
+
+Use an instance Read-Write token to create a user with the Member role.
+Soika normalizes the email address and display name using the sign-up rules.
+Creation returns HTTP 409 for an existing email and preserves that account.
+Emails covered by `ADMIN_USERS` or a YAML team Admin grant return HTTP 403.
+
+For local accounts, enable email sign-in and supply an initial password that
+meets the sign-up rules. With SSO enabled, supply an email in an allowed
+domain and omit `password`. An SSO user must sign in with a verified identity
+and may need approval, depending on `OAUTH_REQUIRE_APPROVAL`.
 
 ### Mute options
 
@@ -142,7 +155,7 @@ before JSON parsing can return a plain HTTP error.
 | `403 Forbidden` | The operation requires a different scope or mode, configuration blocks the write, or the account or membership is protected |
 | `404 Not Found` | The API is disabled, the route or resource is missing, or the resource is outside scope or belongs to another parent |
 | `405 Method Not Allowed` | The route does not support the HTTP method |
-| `409 Conflict` | A name or slug conflicts with an existing resource |
+| `409 Conflict` | A name, slug, or email conflicts with an existing resource |
 | `413 Payload Too Large` | The request body exceeds the server's limit |
 | `415 Unsupported Media Type` | A route that requires a JSON body received a different content type |
 | `500 Internal Server Error` | The server could not complete the request |

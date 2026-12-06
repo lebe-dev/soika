@@ -64,7 +64,7 @@ pub(crate) fn router(state: AppState) -> Router {
             "/teams/{team_id}/projects",
             get(reads::team_projects).post(writes::create_project),
         )
-        .route("/users", get(reads::users))
+        .route("/users", get(reads::users).post(writes::create_user))
         .fallback(not_found)
         .method_not_allowed_fallback(|| async {
             json_error(StatusCode::METHOD_NOT_ALLOWED, "method not allowed")
