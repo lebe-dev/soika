@@ -810,7 +810,7 @@ async def main():
 asyncio.run(main())
 ```
 
-See the [MCP reference](MCP.md) for tool permissions.
+See the [MCP reference](MCP.md) for tools and token permissions.
 
 ## SPA configuration API
 

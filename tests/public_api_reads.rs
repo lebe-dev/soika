@@ -3,6 +3,8 @@ mod common;
 mod mcp_permissions;
 #[path = "public_api_v1/mcp_reads.rs"]
 mod mcp_reads;
+#[path = "public_api_v1/mcp_routes.rs"]
+mod mcp_routes;
 #[path = "public_api_v1/writes.rs"]
 mod writes;
 
