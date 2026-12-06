@@ -360,6 +360,13 @@ async fn collections_apply_scope_and_filters_before_pagination() {
     )
     .await;
     assert_eq!(blank["items"].as_array().unwrap().len(), 3);
+    let (status, _) = get(
+        &app,
+        &format!("/api/v1/projects/{}/issues?query=%00", project.id),
+        &scoped.secret,
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
     let (status, error) = get(&app, "/api/v1/projects?offset=invalid", &scoped.secret).await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
     assert!(error["error"].is_string());
@@ -417,6 +424,8 @@ async fn team_reads_follow_current_ownership_and_directory_reads_require_instanc
     let origin = fixture.team("origin").await;
     let destination = fixture.team("destination").await;
     let project = fixture.project(origin, "moved").await;
+    let issue = fixture.issue(project.id, "moved issue", 0).await;
+    let event = fixture.event(project.id, issue, 0).await;
     fixture
         .state
         .teams
@@ -428,6 +437,8 @@ async fn team_reads_follow_current_ownership_and_directory_reads_require_instanc
     let instance = fixture.token(TokenScope::Instance).await;
     let app = fixture.router(true);
     let path = format!("/api/v1/projects/{}", project.id);
+    let issues_path = format!("{path}/issues?status=unresolved&query=moved");
+    let event_path = format!("{path}/issues/{issue}/events/{event}");
 
     let (_, teams) = get(&app, "/api/v1/teams", &origin_token.secret).await;
     assert_eq!(teams["items"].as_array().unwrap().len(), 1);
@@ -445,14 +456,56 @@ async fn team_reads_follow_current_ownership_and_directory_reads_require_instanc
         get(&app, "/api/v1/users", &origin_token.secret).await.0,
         StatusCode::FORBIDDEN
     );
-    let (_, users) = get(&app, "/api/v1/users", &instance.secret).await;
+    let other = fixture
+        .state
+        .users
+        .create(NewUser {
+            email: "z@example.com".into(),
+            display_name: "Owner".into(),
+            password_hash: "internal-credential".into(),
+            instance_role: InstanceRole::Member,
+            auth_provider: AuthProvider::Local,
+            status: UserStatus::Active,
+        })
+        .await
+        .unwrap();
+    fixture
+        .state
+        .teams
+        .add_member(origin, other.id, TeamRole::Contributor)
+        .await
+        .unwrap();
+    let (_, users) = get(&app, "/api/v1/users?limit=1", &instance.secret).await;
     assert_eq!(
         users["items"][0],
         json!({ "id": fixture.user, "email": "owner@example.com", "display_name": "Owner" })
     );
+    assert_eq!(users["next_offset"], 1);
+    let (_, users) = get(&app, "/api/v1/users?limit=1&offset=1", &instance.secret).await;
+    assert_eq!(users["items"][0]["id"], json!(other.id));
+    assert!(users["next_offset"].is_null());
+
+    let mut ordered_ids = [fixture.user, other.id];
+    ordered_ids.sort_unstable();
+    for (offset, id) in ordered_ids.into_iter().enumerate() {
+        let (_, page) = get(
+            &app,
+            &format!("/api/v1/teams/{origin}/members?limit=1&offset={offset}"),
+            &origin_token.secret,
+        )
+        .await;
+        assert_eq!(page["items"][0]["user_id"], json!(id));
+    }
 
     assert_eq!(
         get(&app, &path, &origin_token.secret).await.0,
+        StatusCode::OK
+    );
+    let (status, page) = get(&app, &issues_path, &origin_token.secret).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(page["items"][0]["id"], json!(issue));
+    assert_eq!(
+        get(&app, &event_path, &origin_token.secret).await.0,
         StatusCode::OK
     );
     assert_eq!(
@@ -479,6 +532,16 @@ async fn team_reads_follow_current_ownership_and_directory_reads_require_instanc
         get(&app, &path, &destination_token.secret).await.0,
         StatusCode::OK
     );
+    for path in [issues_path, event_path] {
+        assert_eq!(
+            get(&app, &path, &origin_token.secret).await.0,
+            StatusCode::NOT_FOUND
+        );
+        assert_eq!(
+            get(&app, &path, &destination_token.secret).await.0,
+            StatusCode::OK
+        );
+    }
     let (_, page) = get(
         &app,
         &format!("/api/v1/teams/{origin}/projects"),

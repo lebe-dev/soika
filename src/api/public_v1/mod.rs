@@ -90,7 +90,7 @@ pub(crate) async fn authenticate(
     };
     let principal = match state
         .public_api_tokens
-        .authenticate(bearer, state.clock.now())
+        .authenticate(bearer, || state.clock.now())
         .await
     {
         Ok(Some(principal)) => principal,
@@ -197,12 +197,26 @@ async fn scoped_issue(
     project_id: Id,
     issue_id: Id,
 ) -> Result<(Project, Issue)> {
-    let project = scoped_project(state, principal, project_id).await?;
     let issue = state
         .issues
         .find_by_id(issue_id)
         .await?
-        .filter(|issue| issue.project_id == project.id)
-        .ok_or_else(|| Error::not_found("issue"))?;
+        .filter(|issue| issue.project_id == project_id);
+    let project = scoped_project(state, principal, project_id).await?;
+    let issue = issue.ok_or_else(|| Error::not_found("issue"))?;
     Ok((project, issue))
+}
+
+fn owning_team(principal: ApiTokenPrincipal) -> Option<Id> {
+    match principal.scope {
+        TokenScope::Team(id) => Some(id),
+        TokenScope::Instance | TokenScope::Project(_) => None,
+    }
+}
+
+fn validate_text(value: &str) -> Result<()> {
+    if value.contains('\0') {
+        return Err(Error::validation("text must not contain NUL characters"));
+    }
+    Ok(())
 }

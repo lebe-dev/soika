@@ -21,7 +21,13 @@ pub trait EventRepository: Send + Sync {
     async fn find_by_id(&self, id: Id) -> Result<Option<Event>>;
 
     /// Fetch the payload only if the event belongs to both parents.
-    async fn find_for_issue(&self, project_id: Id, issue_id: Id, id: Id) -> Result<Option<Event>>;
+    async fn find_for_issue(
+        &self,
+        project_id: Id,
+        owning_team: Option<Id>,
+        issue_id: Id,
+        id: Id,
+    ) -> Result<Option<Event>>;
 
     /// Most recent events for an issue (newest first), for the issue detail view.
     async fn recent_events(&self, issue_id: Id, limit: i64) -> Result<Vec<Event>>;
@@ -30,6 +36,7 @@ pub trait EventRepository: Send + Sync {
     async fn list_summaries(
         &self,
         project_id: Id,
+        owning_team: Option<Id>,
         issue_id: Id,
         limit: i64,
         offset: i64,

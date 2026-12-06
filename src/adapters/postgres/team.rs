@@ -6,7 +6,7 @@ use crate::adapters::retry::retry_write;
 use crate::config::WritePolicy;
 use crate::domain::{Id, Team, TeamMember, TeamRole, Timestamp, User};
 use crate::error::{Error, Result};
-use crate::ports::TeamRepository;
+use crate::ports::{MemberSummary, TeamRepository};
 use async_trait::async_trait;
 use sqlx::FromRow;
 
@@ -139,6 +139,17 @@ impl TeamRepository for PgTeamRepository {
         let rows = sqlx::query_as::<_, TeamRow>(sqlx::AssertSqlSafe(format!(
             "{SELECT_TEAM} ORDER BY name"
         )))
+        .fetch_all(&self.db)
+        .await?;
+        Ok(rows.into_iter().map(Team::from).collect())
+    }
+
+    async fn list_page(&self, limit: i64, offset: i64) -> Result<Vec<Team>> {
+        let rows = sqlx::query_as::<_, TeamRow>(sqlx::AssertSqlSafe(format!(
+            "{SELECT_TEAM} ORDER BY name COLLATE \"C\" LIMIT $1 OFFSET $2"
+        )))
+        .bind(limit)
+        .bind(offset)
         .fetch_all(&self.db)
         .await?;
         Ok(rows.into_iter().map(Team::from).collect())
@@ -395,5 +406,32 @@ impl TeamRepository for PgTeamRepository {
         .fetch_all(&self.db)
         .await?;
         rows.into_iter().map(MemberUserRow::into_domain).collect()
+    }
+
+    async fn member_page(
+        &self,
+        team_id: Id,
+        limit: i64,
+        offset: i64,
+    ) -> Result<Vec<MemberSummary>> {
+        let rows = sqlx::query_as::<_, (Id, String, String)>(
+            "SELECT u.id, u.display_name, m.role
+             FROM team_members m JOIN users u ON u.id = m.user_id
+             WHERE m.team_id = $3
+             ORDER BY u.display_name COLLATE \"C\", u.id LIMIT $1 OFFSET $2",
+        )
+        .bind(limit)
+        .bind(offset)
+        .bind(team_id)
+        .fetch_all(&self.db)
+        .await?;
+        Ok(rows
+            .into_iter()
+            .map(|(user_id, display_name, role)| MemberSummary {
+                user_id,
+                display_name,
+                role: TeamRole::from_db(&role),
+            })
+            .collect())
     }
 }

@@ -4,6 +4,12 @@ use crate::domain::{AuthProvider, Id, InstanceRole, Locale, User, UserStatus};
 use crate::error::Result;
 use async_trait::async_trait;
 
+pub struct DirectoryUser {
+    pub id: Id,
+    pub email: String,
+    pub display_name: String,
+}
+
 /// Data required to create a new user.
 #[derive(Debug, Clone)]
 pub struct NewUser {
@@ -56,6 +62,7 @@ pub trait UserRepository: Send + Sync {
     /// Set the instance-wide role of a user.
     async fn set_instance_role(&self, id: Id, role: InstanceRole) -> Result<User>;
     async fn list(&self) -> Result<Vec<User>>;
+    async fn directory_page(&self, limit: i64, offset: i64) -> Result<Vec<DirectoryUser>>;
     async fn delete(&self, id: Id) -> Result<()>;
     /// Count of all users (used to gate first-run / bootstrap).
     /// Atomically clear local credentials, passkeys and sessions on SSO conversion.

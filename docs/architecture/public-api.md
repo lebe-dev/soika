@@ -9,7 +9,8 @@ CORS rules.
 Successful bearer authentication yields a token ID, a scope, and a mode. A
 team scope follows current project ownership. The public handlers verify the
 relationship between the project, issue, and event before returning a nested
-resource. Collections filter by scope before pagination. Event lists select
+resource. The database applies scope filters before selecting a page. Directory
+and membership pages select only the fields in the response. Event lists select
 metadata, and event details return the captured payload.
 
 The Streamable HTTP endpoint at `/api/mcp` uses `PUBLIC_API_ENABLED` and
@@ -26,10 +27,11 @@ Deployment settings independently control project ownership and team ownership.
 
 The token service uses repository ports with SQLite and PostgreSQL adapters.
 Both backends record the scope, mode, issuer, expiry, revision, and salted
-Argon2id secret hash. The service authenticates by random lookup ID, limits
-concurrent hashing, and checks the revision again after verification. Rotation
-updates the hash and revision atomically and preserves expiry. Revocation
-removes the stored hash, and resource deletion removes its scoped tokens.
+Argon2id secret hash. The service authenticates by random lookup ID. It bounds
+queued and concurrent hashing, and rechecks expiry and revision after
+verification. Rotation updates the hash and revision atomically and preserves
+expiry. Revocation removes the stored hash, and resource deletion removes its
+scoped tokens.
 
 The instance, team, and project issuance rules constrain creation and rotation.
 UI-managed rules live in the database. YAML-managed rules resolve resource

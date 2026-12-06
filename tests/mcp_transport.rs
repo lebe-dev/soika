@@ -265,7 +265,7 @@ async fn mcp_checks_the_feature_flag_and_authenticates_each_request() {
     let expired = fixture.token(true).await;
     let rotated = state
         .public_api_tokens
-        .rotate(&token.token, state.clock.now())
+        .rotate(&token.token, || state.clock.now())
         .await
         .unwrap();
     for request in [

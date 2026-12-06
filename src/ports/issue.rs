@@ -48,6 +48,8 @@ pub enum IssueSort {
 /// match on title/culprit.
 #[derive(Debug, Clone, Default)]
 pub struct IssueFilter {
+    /// Require the project to belong to this team when the page is read.
+    pub owning_team: Option<Id>,
     pub status: Option<IssueStatus>,
     /// Exact-match severity level (`error`, `warning`, ...); free-form per Sentry.
     pub level: Option<String>,
@@ -66,6 +68,11 @@ pub enum IssueTriage {
     Resolve,
     Unresolve,
     Mute(MuteSpec),
+}
+
+pub struct TriageOutcome {
+    pub issue: Issue,
+    pub reopened: bool,
 }
 
 pub(crate) struct IssueTriageFields {
@@ -143,7 +150,7 @@ pub trait IssueRepository: Send + Sync {
         issue_id: Id,
         triage: IssueTriage,
         now: Timestamp,
-    ) -> Result<Issue>;
+    ) -> Result<TriageOutcome>;
 
     /// Auto-unmute every issue whose time-based mute (`muted_until`) has passed
     /// `now`, flipping it back to [`IssueStatus::Unresolved`] and clearing its

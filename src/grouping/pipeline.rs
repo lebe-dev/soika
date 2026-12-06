@@ -204,7 +204,7 @@ mod tests {
     use super::*;
     use crate::domain::IssueStatus;
     use crate::error::Error;
-    use crate::ports::{IssueFilter, IssueTriage, UpsertOutcome};
+    use crate::ports::{IssueFilter, IssueTriage, TriageOutcome, UpsertOutcome};
     use async_trait::async_trait;
     use chrono::{TimeZone, Utc};
     use serde_json::json;
@@ -366,17 +366,20 @@ mod tests {
             issue_id: Id,
             triage: IssueTriage,
             now: Timestamp,
-        ) -> Result<Issue> {
+        ) -> Result<TriageOutcome> {
             let issue = self
                 .find_by_id(issue_id)
                 .await?
                 .filter(|issue| issue.project_id == project_id)
                 .ok_or_else(|| Error::not_found("issue"))?;
-            match triage {
+            let reopened =
+                matches!(triage, IssueTriage::Unresolve) && issue.status != IssueStatus::Unresolved;
+            let issue = match triage {
                 IssueTriage::Resolve => self.set_status(issue.id, IssueStatus::Resolved).await,
                 IssueTriage::Unresolve => self.set_status(issue.id, IssueStatus::Unresolved).await,
                 IssueTriage::Mute(spec) => self.mute(issue.id, spec, now).await,
-            }
+            }?;
+            Ok(TriageOutcome { issue, reopened })
         }
 
         async fn clear_expired_mutes(&self, now: Timestamp) -> Result<u64> {
@@ -514,6 +517,7 @@ mod tests {
         async fn find_for_issue(
             &self,
             project_id: Id,
+            _owning_team: Option<Id>,
             issue_id: Id,
             id: Id,
         ) -> Result<Option<Event>> {
@@ -538,6 +542,7 @@ mod tests {
         async fn list_summaries(
             &self,
             project_id: Id,
+            _owning_team: Option<Id>,
             issue_id: Id,
             limit: i64,
             offset: i64,

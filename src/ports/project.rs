@@ -54,6 +54,8 @@ pub trait ProjectRepository: Send + Sync {
     async fn list(&self) -> Result<Vec<Project>>;
     /// Projects belonging to a team.
     async fn list_for_team(&self, team_id: Id) -> Result<Vec<Project>>;
+    async fn list_page(&self, team_id: Option<Id>, limit: i64, offset: i64)
+    -> Result<Vec<Project>>;
     /// Projects visible to a user (via membership).
     async fn list_for_user(&self, user_id: Id) -> Result<Vec<Project>>;
 

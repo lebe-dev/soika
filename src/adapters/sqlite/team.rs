@@ -7,7 +7,7 @@ use crate::domain::{
     AuthProvider, Id, InstanceRole, Team, TeamMember, TeamRole, Timestamp, User, UserStatus,
 };
 use crate::error::{Error, Result};
-use crate::ports::TeamRepository;
+use crate::ports::{MemberSummary, TeamRepository};
 use async_trait::async_trait;
 use sqlx::FromRow;
 
@@ -165,6 +165,17 @@ impl TeamRepository for SqliteTeamRepository {
         let rows = sqlx::query_as::<_, TeamRow>(sqlx::AssertSqlSafe(format!(
             "{SELECT_TEAM} ORDER BY name"
         )))
+        .fetch_all(&self.db)
+        .await?;
+        rows.into_iter().map(TeamRow::into_domain).collect()
+    }
+
+    async fn list_page(&self, limit: i64, offset: i64) -> Result<Vec<Team>> {
+        let rows = sqlx::query_as::<_, TeamRow>(sqlx::AssertSqlSafe(format!(
+            "{SELECT_TEAM} ORDER BY name COLLATE BINARY LIMIT ?1 OFFSET ?2"
+        )))
+        .bind(limit)
+        .bind(offset)
         .fetch_all(&self.db)
         .await?;
         rows.into_iter().map(TeamRow::into_domain).collect()
@@ -419,5 +430,33 @@ impl TeamRepository for SqliteTeamRepository {
         .fetch_all(&self.db)
         .await?;
         rows.into_iter().map(MemberUserRow::into_domain).collect()
+    }
+
+    async fn member_page(
+        &self,
+        team_id: Id,
+        limit: i64,
+        offset: i64,
+    ) -> Result<Vec<MemberSummary>> {
+        let rows = sqlx::query_as::<_, (String, String, String)>(
+            "SELECT u.id, u.display_name, m.role
+             FROM team_members m JOIN users u ON u.id = m.user_id
+             WHERE m.team_id = ?3
+             ORDER BY u.display_name COLLATE BINARY, u.id LIMIT ?1 OFFSET ?2",
+        )
+        .bind(limit)
+        .bind(offset)
+        .bind(id_to_db(team_id))
+        .fetch_all(&self.db)
+        .await?;
+        rows.into_iter()
+            .map(|(id, display_name, role)| {
+                Ok(MemberSummary {
+                    user_id: id_from_db(&id)?,
+                    display_name,
+                    role: TeamRole::from_db(&role),
+                })
+            })
+            .collect()
     }
 }

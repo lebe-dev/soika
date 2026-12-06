@@ -141,7 +141,8 @@ Send one of these bodies to the mute route.
 All numbers must be positive integers. A timed mute ends when its duration
 elapses. An event-rate mute ends when the event count reaches the threshold
 within the given rolling window after the mute starts. Resolving or
-unresolving an issue clears its mute.
+unresolving an issue clears its mute. Reopening an issue can restart
+Alertmanager delivery when notifications are enabled.
 
 ## Errors
 
@@ -158,5 +159,6 @@ before JSON parsing can return a plain HTTP error.
 | `409 Conflict` | A name, slug, or email conflicts with an existing resource |
 | `413 Payload Too Large` | The request body exceeds the server's limit |
 | `415 Unsupported Media Type` | A route that requires a JSON body received a different content type |
+| `429 Too Many Requests` | Credential verification or password hashing is busy. Retry the request. |
 | `500 Internal Server Error` | The server could not complete the request |
 | `503 Service Unavailable` | The database stayed busy after the write retry budget was exhausted |

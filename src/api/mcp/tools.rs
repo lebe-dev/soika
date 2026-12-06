@@ -92,6 +92,7 @@ fn safe_message(error: Error) -> String {
         Error::Validation(_) | Error::NotFound(_) | Error::Forbidden(_) | Error::Conflict(_) => {
             error.to_string()
         }
+        Error::RateLimited => "API hashing is busy. Retry the request.".into(),
         Error::DbBusy { .. } => {
             tracing::warn!(%error, "MCP operation failed: database is busy");
             "database is busy".into()

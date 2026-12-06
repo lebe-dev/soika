@@ -1,17 +1,17 @@
 use axum::Json;
-use axum::body::Bytes;
+use axum::body::{Body, Bytes};
 use axum::extract::{FromRequest, FromRequestParts, Request, State};
 use axum::http::{StatusCode, request::Parts};
 use axum::response::Response;
 use serde::{Deserialize, de::DeserializeOwned};
 
 use super::views::{IssueView, MemberView, ProjectView, TeamView, UserView};
-use super::{ApiError, ApiPath, scoped_project, scoped_team};
-use crate::api::issues::MuteRequest;
+use super::{ApiError, ApiPath, owning_team, scoped_project, scoped_team, validate_text};
+use crate::api::issues::{MuteRequest, notify_manual_reopen};
 use crate::api::projects::{generate_dsn_key, json_error};
 use crate::api::teams::validate_team_name;
+use crate::auth::email_domain_allowed;
 use crate::auth::handlers::{normalize_email, require_email_login, validate_password};
-use crate::auth::{email_domain_allowed, hash_password};
 use crate::config_sync::require_ui_management;
 use crate::domain::config_file::ManagementSource;
 use crate::domain::{
@@ -84,14 +84,8 @@ fn require_team_scope(principal: ApiTokenPrincipal) -> Result<()> {
     Ok(())
 }
 
-fn owning_team(principal: ApiTokenPrincipal) -> Option<Id> {
-    match principal.scope {
-        TokenScope::Team(id) => Some(id),
-        TokenScope::Instance | TokenScope::Project(_) => None,
-    }
-}
-
 fn project_name(name: &str) -> Result<&str> {
+    validate_text(name)?;
     let name = name.trim();
     if name.is_empty() {
         return Err(Error::validation("project name must not be empty"));
@@ -143,6 +137,7 @@ pub(in crate::api) async fn create_user_operation(
         ));
     }
     let display_name = normalize_display_name(&body.display_name)?;
+    validate_text(&display_name)?;
     let (auth_provider, status, password_hash) = if let Some(provider) = &state.oidc {
         if body.password.is_some() {
             return Err(Error::validation("omit the password when SSO is enabled"));
@@ -160,13 +155,15 @@ pub(in crate::api) async fn create_user_operation(
         require_email_login(state)?;
         let password = body
             .password
-            .as_deref()
             .ok_or_else(|| Error::validation("password is required for a local account"))?;
-        validate_password(password)?;
+        validate_password(&password)?;
         (
             AuthProvider::Local,
             UserStatus::Active,
-            hash_password(password)?,
+            state
+                .public_api_tokens
+                .hash_account_password(password)
+                .await?,
         )
     };
     let account = NewUser {
@@ -207,6 +204,7 @@ pub(in crate::api) async fn create_team_operation(
     require_read_write(principal)?;
     require_instance(principal)?;
     require_ui_management(state, true)?;
+    validate_text(&body.name)?;
     let team = state.teams.create(validate_team_name(&body.name)?).await?;
     tracing::info!(token_id = %principal.id, team_id = %team.id, "public API created team");
     Ok(team.into())
@@ -329,17 +327,34 @@ pub(in crate::api) struct PublicMuteRequest {
     window_seconds: Option<i64>,
 }
 
+pub(super) struct OptionalMuteBody(PublicMuteRequest);
+
+impl FromRequest<AppState> for OptionalMuteBody {
+    type Rejection = Response;
+
+    async fn from_request(
+        request: Request,
+        state: &AppState,
+    ) -> std::result::Result<Self, Response> {
+        let (parts, body) = request.into_parts();
+        let body = Bytes::from_request(Request::from_parts(parts.clone(), body), state)
+            .await
+            .map_err(|error| json_error(error.status(), "invalid request body"))?;
+        if body.is_empty() {
+            return Ok(Self(PublicMuteRequest::default()));
+        }
+        let ApiJson(body) =
+            ApiJson::from_request(Request::from_parts(parts, Body::from(body)), state).await?;
+        Ok(Self(body))
+    }
+}
+
 pub(super) async fn mute(
     ReadWriteToken(principal): ReadWriteToken,
     State(state): State<AppState>,
     ApiPath((project_id, issue_id)): ApiPath<(Id, Id)>,
-    body: Bytes,
+    OptionalMuteBody(body): OptionalMuteBody,
 ) -> std::result::Result<Json<IssueView>, ApiError> {
-    let body: PublicMuteRequest = if body.is_empty() {
-        PublicMuteRequest::default()
-    } else {
-        serde_json::from_slice(&body).map_err(|_| Error::validation("invalid JSON request body"))?
-    };
     Ok(Json(
         mute_operation(&state, principal, project_id, issue_id, body).await?,
     ))
@@ -384,7 +399,7 @@ pub(in crate::api) async fn triage(
     {
         return Err(Error::not_found("project"));
     }
-    let issue = state
+    let outcome = state
         .issues
         .triage_scoped(
             project_id,
@@ -394,6 +409,15 @@ pub(in crate::api) async fn triage(
             state.clock.now(),
         )
         .await?;
+    let issue = outcome.issue;
+    if outcome.reopened {
+        match scoped_project(state, principal, project_id).await {
+            Ok(project) => notify_manual_reopen(state, &project, &issue).await,
+            Err(error) => {
+                tracing::warn!(%error, %project_id, %issue_id, "could not load project for notification")
+            }
+        }
+    }
     tracing::info!(token_id = %principal.id, %project_id, %issue_id, status = ?issue.status, "public API updated issue");
     Ok(issue.into())
 }

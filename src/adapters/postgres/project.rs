@@ -140,6 +140,30 @@ impl ProjectRepository for PgProjectRepository {
         Ok(rows.into_iter().map(Project::from).collect())
     }
 
+    async fn list_page(
+        &self,
+        team_id: Option<Id>,
+        limit: i64,
+        offset: i64,
+    ) -> Result<Vec<Project>> {
+        let filter = if team_id.is_some() {
+            "WHERE team_id = $3"
+        } else {
+            ""
+        };
+        let sql = format!(
+            "SELECT {PROJECT_COLS} FROM projects {filter} ORDER BY name COLLATE \"C\", id LIMIT $1 OFFSET $2"
+        );
+        let mut query = sqlx::query_as::<_, ProjectRow>(AssertSqlSafe(sql))
+            .bind(limit)
+            .bind(offset);
+        if let Some(team_id) = team_id {
+            query = query.bind(team_id);
+        }
+        let rows = query.fetch_all(&self.db).await?;
+        Ok(rows.into_iter().map(Project::from).collect())
+    }
+
     async fn list_for_user(&self, user_id: Id) -> Result<Vec<Project>> {
         // Closed membership: a user sees a project iff they are a member of the
         // team that owns it.

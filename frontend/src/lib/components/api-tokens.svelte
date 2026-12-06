@@ -61,7 +61,9 @@
   );
   const allowedMode = $derived(view.kind === 'ready' && mayIssue(view.settings, selectedMode));
   const visible = $derived(
-    admin || (view.kind === 'ready' && (canIssue || view.tokens.length > 0))
+    admin ||
+      view.kind === 'error' ||
+      (view.kind === 'ready' && (canIssue || view.tokens.length > 0))
   );
   const actionsDisabled = $derived(
     view.kind !== 'ready' || !view.settings.enabled || busy || secret !== ''

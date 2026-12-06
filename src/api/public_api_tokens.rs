@@ -225,8 +225,11 @@ async fn rotate(
     let settings = public_api_policy::issuance_settings(&state, &user, scope).await?;
     let token = managed_token(&state, scope, token_id, user.id, settings.access).await?;
     settings.require_issuance(token.mode)?;
+    let result = state
+        .public_api_tokens
+        .rotate(&token, || state.clock.now())
+        .await?;
     let now = state.clock.now();
-    let result = state.public_api_tokens.rotate(&token, now).await?;
     audit("rotate", &result.token, user.id);
     Ok(Json(SecretResponse {
         token: TokenView::new(result.token, &settings, now),

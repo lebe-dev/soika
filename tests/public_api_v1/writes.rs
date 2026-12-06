@@ -166,6 +166,7 @@ async fn write_modes_and_nested_resource_scopes_are_enforced() {
     }
     for invalid in [
         json!({ "duration_seconds": i64::MAX }),
+        json!({ "duration_seconds": 6_000_000_000_000_i64 }),
         json!({ "events": 1, "window_seconds": i64::MAX }),
         json!({"events": 1}),
         json!({"role":"admin"}),
@@ -181,6 +182,17 @@ async fn write_modes_and_nested_resource_scopes_are_enforced() {
         assert_eq!(code, StatusCode::BAD_REQUEST);
         assert!(body["error"].is_string());
     }
+    let (code, _, body) = send(
+        &app,
+        Request::post(format!("{path}/mute"))
+            .header(header::AUTHORIZATION, format!("Bearer {}", writer.secret))
+            .header(header::CONTENT_TYPE, "text/plain")
+            .body(Body::from(r#"{"duration_seconds":60}"#))
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(code, StatusCode::UNSUPPORTED_MEDIA_TYPE);
+    assert!(body["error"].is_string());
     let (code, body) = request(
         &app,
         Method::POST,

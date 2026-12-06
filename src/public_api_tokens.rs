@@ -18,6 +18,7 @@ const SECRET_BYTES: usize = 32;
 const ENCODED_SECRET_LEN: usize = 43;
 const MAX_TOKEN_NAME_LEN: usize = 64;
 const CONCURRENT_HASHES: usize = 4;
+const MAX_IN_FLIGHT_HASHES: usize = 32;
 
 pub struct IssuedApiToken {
     pub token: ApiToken,
@@ -27,6 +28,7 @@ pub struct IssuedApiToken {
 #[derive(Clone)]
 pub struct PublicApiTokens {
     repo: Arc<dyn ApiTokenRepository>,
+    in_flight_hashes: Arc<Semaphore>,
     hashing: Arc<Semaphore>,
 }
 
@@ -34,6 +36,7 @@ impl PublicApiTokens {
     pub fn new(repo: Arc<dyn ApiTokenRepository>) -> Self {
         Self {
             repo,
+            in_flight_hashes: Arc::new(Semaphore::new(MAX_IN_FLIGHT_HASHES)),
             hashing: Arc::new(Semaphore::new(CONCURRENT_HASHES)),
         }
     }
@@ -48,6 +51,11 @@ impl PublicApiTokens {
         now: Timestamp,
     ) -> Result<IssuedApiToken> {
         let name = name.trim();
+        if name.contains('\0') {
+            return Err(Error::validation(
+                "token name must not contain NUL characters",
+            ));
+        }
         if name.is_empty() || name.chars().count() > MAX_TOKEN_NAME_LEN {
             return Err(Error::validation(format!(
                 "token name must contain 1 to {MAX_TOKEN_NAME_LEN} characters"
@@ -80,16 +88,20 @@ impl PublicApiTokens {
         self.repo.list(scope).await
     }
 
-    pub async fn rotate(&self, token: &ApiToken, now: Timestamp) -> Result<IssuedApiToken> {
+    pub async fn rotate(
+        &self,
+        token: &ApiToken,
+        now: impl Fn() -> Timestamp,
+    ) -> Result<IssuedApiToken> {
         let conflict =
             || Error::Conflict("API token is inactive or has already been rotated".into());
-        if !token.is_active_at(now) {
+        if !token.is_active_at(now()) {
             return Err(conflict());
         }
         let (secret, secret_hash) = self.generate_secret(token.id).await?;
         let token = self
             .repo
-            .rotate(token.id, token.revision, &secret_hash, now)
+            .rotate(token.id, token.revision, &secret_hash, now())
             .await?
             .ok_or_else(conflict)?;
         Ok(IssuedApiToken { token, secret })
@@ -102,35 +114,32 @@ impl PublicApiTokens {
     pub async fn authenticate(
         &self,
         bearer: &str,
-        now: Timestamp,
+        now: impl Fn() -> Timestamp,
     ) -> Result<Option<ApiTokenPrincipal>> {
         let Some((id, secret)) = parse_bearer(bearer) else {
             return Ok(None);
         };
-        let Some(credential) = self.repo.active_credential(id, now).await? else {
+        let Some(credential) = self.repo.active_credential(id, now()).await? else {
             return Ok(None);
         };
 
-        let permit = self.hashing_permit().await?;
         let secret = secret.to_owned();
         let StoredApiTokenCredential {
             secret_hash,
             revision,
         } = credential;
-        let verified = tokio::task::spawn_blocking(move || {
-            let _permit = permit;
-            verify_password(&secret, &secret_hash)
-        })
-        .await
-        .map_err(|_| Error::internal("API token verification worker unavailable"))??;
+        let verified = self
+            .run_hash(move || verify_password(&secret, &secret_hash))
+            .await?;
         if !verified {
             return Ok(None);
         }
 
-        // The credential can change while Argon2 is running.
+        // Recheck revision and expiry after Argon2 finishes.
         let current = self.repo.find(id).await?;
+        let verified_at = now();
         Ok(current
-            .filter(|token| token.revision == revision && token.is_active_at(now))
+            .filter(|token| token.revision == revision && token.is_active_at(verified_at))
             .map(|token| ApiTokenPrincipal {
                 id: token.id,
                 scope: token.scope,
@@ -139,9 +148,7 @@ impl PublicApiTokens {
     }
 
     async fn generate_secret(&self, id: Id) -> Result<(String, String)> {
-        let permit = self.hashing_permit().await?;
-        tokio::task::spawn_blocking(move || {
-            let _permit = permit;
+        self.run_hash(move || {
             let mut random = [0u8; SECRET_BYTES];
             rand::rng().fill_bytes(&mut random);
             let secret = URL_SAFE_NO_PAD.encode(random);
@@ -149,15 +156,35 @@ impl PublicApiTokens {
             Ok((format!("{PREFIX}{}.{secret}", id.simple()), secret_hash))
         })
         .await
-        .map_err(|_| Error::internal("API token hashing worker unavailable"))?
     }
 
-    async fn hashing_permit(&self) -> Result<tokio::sync::OwnedSemaphorePermit> {
-        self.hashing
+    pub(crate) async fn hash_account_password(&self, password: String) -> Result<String> {
+        self.run_hash(move || hash_password(&password)).await
+    }
+
+    async fn run_hash<T: Send + 'static>(
+        &self,
+        operation: impl FnOnce() -> Result<T> + Send + 'static,
+    ) -> Result<T> {
+        let worker_unavailable = || Error::internal("API hashing worker unavailable");
+        let in_flight = self
+            .in_flight_hashes
+            .clone()
+            .try_acquire_owned()
+            .map_err(|_| Error::RateLimited)?;
+        let permit = self
+            .hashing
             .clone()
             .acquire_owned()
             .await
-            .map_err(|_| Error::internal("API token hashing worker unavailable"))
+            .map_err(|_| worker_unavailable())?;
+        tokio::task::spawn_blocking(move || {
+            let _in_flight = in_flight;
+            let _permit = permit;
+            operation()
+        })
+        .await
+        .map_err(|_| worker_unavailable())?
     }
 }
 
@@ -169,4 +196,26 @@ fn parse_bearer(bearer: &str) -> Option<(Id, &str)> {
     let mut decoded = [0u8; SECRET_BYTES];
     URL_SAFE_NO_PAD.decode_slice(secret, &mut decoded).ok()?;
     Some((Id::parse_str(id).ok()?, secret))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::adapters::sqlite::SqliteApiTokenRepository;
+
+    #[tokio::test]
+    async fn hashing_rejects_work_when_the_queue_is_full() {
+        let pool = sqlx::SqlitePool::connect_lazy("sqlite::memory:").unwrap();
+        let tokens = PublicApiTokens::new(Arc::new(SqliteApiTokenRepository::new(pool)));
+        let admission = tokens
+            .in_flight_hashes
+            .try_acquire_many(MAX_IN_FLIGHT_HASHES as u32)
+            .unwrap();
+        assert!(matches!(
+            tokens.run_hash(|| Ok(())).await,
+            Err(Error::RateLimited)
+        ));
+        drop(admission);
+        tokens.run_hash(|| Ok(())).await.unwrap();
+    }
 }

@@ -5,7 +5,7 @@ use crate::adapters::retry::retry_write;
 use crate::config::WritePolicy;
 use crate::domain::{AuthProvider, Id, InstanceRole, Timestamp, User, UserStatus};
 use crate::error::{Error, Result};
-use crate::ports::{AccountCreation, NewUser, UserRepository, UserUpdate};
+use crate::ports::{AccountCreation, DirectoryUser, NewUser, UserRepository, UserUpdate};
 use async_trait::async_trait;
 use sqlx::{FromRow, Postgres, QueryBuilder};
 
@@ -207,6 +207,24 @@ impl UserRepository for PgUserRepository {
         .fetch_all(&self.db)
         .await?;
         rows.into_iter().map(UserRow::into_domain).collect()
+    }
+
+    async fn directory_page(&self, limit: i64, offset: i64) -> Result<Vec<DirectoryUser>> {
+        let rows = sqlx::query_as::<_, (Id, String, String)>(
+            "SELECT id, email, display_name FROM users ORDER BY email COLLATE \"C\" LIMIT $1 OFFSET $2",
+        )
+        .bind(limit)
+        .bind(offset)
+        .fetch_all(&self.db)
+        .await?;
+        Ok(rows
+            .into_iter()
+            .map(|(id, email, display_name)| DirectoryUser {
+                id,
+                email,
+                display_name,
+            })
+            .collect())
     }
 
     async fn delete(&self, id: Id) -> Result<()> {

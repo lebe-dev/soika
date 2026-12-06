@@ -156,7 +156,7 @@ async fn issuing_rotating_and_revoking_use_session_csrf_and_one_time_secrets() {
     assert!(
         state
             .public_api_tokens
-            .authenticate(secret, state.clock.now())
+            .authenticate(secret, || state.clock.now())
             .await
             .unwrap()
             .is_some()
@@ -190,7 +190,7 @@ async fn issuing_rotating_and_revoking_use_session_csrf_and_one_time_secrets() {
     assert!(
         state
             .public_api_tokens
-            .authenticate(secret, state.clock.now())
+            .authenticate(secret, || state.clock.now())
             .await
             .unwrap()
             .is_some()
@@ -217,7 +217,7 @@ async fn issuing_rotating_and_revoking_use_session_csrf_and_one_time_secrets() {
     assert!(
         state
             .public_api_tokens
-            .authenticate(secret, state.clock.now())
+            .authenticate(secret, || state.clock.now())
             .await
             .unwrap()
             .is_none()
@@ -225,7 +225,7 @@ async fn issuing_rotating_and_revoking_use_session_csrf_and_one_time_secrets() {
     assert!(
         state
             .public_api_tokens
-            .authenticate(replacement, state.clock.now())
+            .authenticate(replacement, || state.clock.now())
             .await
             .unwrap()
             .is_some()
@@ -243,7 +243,7 @@ async fn issuing_rotating_and_revoking_use_session_csrf_and_one_time_secrets() {
     assert!(
         state
             .public_api_tokens
-            .authenticate(replacement, state.clock.now())
+            .authenticate(replacement, || state.clock.now())
             .await
             .unwrap()
             .is_none()

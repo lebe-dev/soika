@@ -20,7 +20,7 @@ use crate::config::WritePolicy;
 use crate::domain::{Id, Issue, IssueStatus, MuteSpec, Timestamp};
 use crate::error::{Error, Result};
 use crate::ports::{
-    IssueFilter, IssueRepository, IssueSort, IssueTriage, IssueUpsert, UpsertOutcome,
+    IssueFilter, IssueRepository, IssueSort, IssueTriage, IssueUpsert, TriageOutcome, UpsertOutcome,
 };
 use async_trait::async_trait;
 use sqlx::{AssertSqlSafe, FromRow, Postgres, Transaction};
@@ -466,11 +466,25 @@ impl IssueRepository for PgIssueRepository {
         issue_id: Id,
         triage: IssueTriage,
         now: Timestamp,
-    ) -> Result<Issue> {
+    ) -> Result<TriageOutcome> {
+        let may_reopen = matches!(triage, IssueTriage::Unresolve);
         let fields = triage.fields(now);
         retry_write(&self.write, "triage scoped issue", || async {
             let mut tx = self.db.begin().await?;
             super::require_writable_project(&mut tx, project_id, owning_team).await?;
+            let reopened = if may_reopen {
+                let status: String = sqlx::query_scalar(
+                    "SELECT status FROM issues WHERE id = $1 AND project_id = $2 FOR UPDATE",
+                )
+                .bind(issue_id)
+                .bind(project_id)
+                .fetch_optional(&mut *tx)
+                .await?
+                .ok_or_else(|| Error::not_found("issue"))?;
+                status != IssueStatus::Unresolved.as_str()
+            } else {
+                false
+            };
             let row = sqlx::query_as::<_, IssueRow>(AssertSqlSafe(format!(
                 "UPDATE issues SET status = $1, muted_at = $2, muted_until = $3,
                  mute_threshold = $4, mute_window_seconds = $5, updated_at = $6
@@ -489,7 +503,7 @@ impl IssueRepository for PgIssueRepository {
             .ok_or_else(|| Error::not_found("issue"))?;
             let issue = row.into_domain()?;
             tx.commit().await?;
-            Ok(issue)
+            Ok(TriageOutcome { issue, reopened })
         })
         .await
     }
@@ -523,6 +537,10 @@ impl IssueRepository for PgIssueRepository {
 
         let mut sql = format!("SELECT {ISSUE_COLS} FROM issues WHERE project_id = $1");
         let mut binds: Vec<String> = Vec::new();
+        if let Some(team_id) = filter.owning_team {
+            sql.push_str(" AND EXISTS (SELECT 1 FROM projects WHERE id = issues.project_id AND team_id = $2::uuid)");
+            binds.push(team_id.to_string());
+        }
         let exact = [
             ("status", filter.status.map(|s| s.as_str().to_string())),
             ("level", filter.level),

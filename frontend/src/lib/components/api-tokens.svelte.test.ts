@@ -121,6 +121,26 @@ const instanceCases = [
   ['never', { kind: 'never' }]
 ] satisfies [string, object][];
 
+it('offers Contributors a retry when token settings fail to load', async () => {
+  request.mockImplementationOnce(async () =>
+    Response.json({ error: 'Unavailable' }, { status: 503 })
+  );
+  flushSync(() => {
+    component = mount(ApiTokens, {
+      target,
+      props: { scope: { kind: 'team', id: 'team-id' }, admin: false }
+    });
+  });
+  await vi.waitFor(() =>
+    expect(target.querySelector('[role="alert"]')?.textContent).toContain('Unavailable')
+  );
+
+  request.mockImplementationOnce(async () => Response.json(settings));
+  request.mockImplementationOnce(async () => Response.json([]));
+  button('Retry').click();
+  await vi.waitFor(() => expect(button('Issue token')).toBeDefined());
+});
+
 it.each(instanceCases)(
   'issues an instance token with the %s lifetime',
   async (preset, lifetime) => {

@@ -3,6 +3,7 @@ use serde::Serialize;
 use crate::domain::{
     Event, EventSummary, Id, Issue, IssueStatus, Project, Team, TeamRole, Timestamp, User,
 };
+use crate::ports::{DirectoryUser, MemberSummary};
 
 #[derive(Serialize)]
 pub(in crate::api) struct ProjectView {
@@ -65,6 +66,16 @@ impl From<(User, TeamRole)> for MemberView {
     }
 }
 
+impl From<MemberSummary> for MemberView {
+    fn from(member: MemberSummary) -> Self {
+        Self {
+            user_id: member.user_id,
+            display_name: member.display_name,
+            role: member.role,
+        }
+    }
+}
+
 #[derive(Serialize)]
 pub(in crate::api) struct UserView {
     id: Id,
@@ -74,6 +85,16 @@ pub(in crate::api) struct UserView {
 
 impl From<User> for UserView {
     fn from(user: User) -> Self {
+        Self {
+            id: user.id,
+            email: user.email,
+            display_name: user.display_name,
+        }
+    }
+}
+
+impl From<DirectoryUser> for UserView {
+    fn from(user: DirectoryUser) -> Self {
         Self {
             id: user.id,
             email: user.email,

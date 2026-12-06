@@ -15,7 +15,7 @@ use crate::config::WritePolicy;
 use crate::domain::{Id, Issue, IssueStatus, MuteSpec, Timestamp};
 use crate::error::{Error, Result};
 use crate::ports::{
-    IssueFilter, IssueRepository, IssueSort, IssueTriage, IssueUpsert, UpsertOutcome,
+    IssueFilter, IssueRepository, IssueSort, IssueTriage, IssueUpsert, TriageOutcome, UpsertOutcome,
 };
 use async_trait::async_trait;
 use sqlx::Row;
@@ -419,11 +419,24 @@ impl IssueRepository for SqliteIssueRepository {
         issue_id: Id,
         triage: IssueTriage,
         now: Timestamp,
-    ) -> Result<Issue> {
+    ) -> Result<TriageOutcome> {
+        let may_reopen = matches!(triage, IssueTriage::Unresolve);
         let fields = triage.fields(now);
         retry_write(&self.write, "triage scoped issue", || async {
             let mut tx = super::write::begin_write(&self.db).await?;
             super::require_writable_project(&mut tx, project_id, owning_team).await?;
+            let reopened = if may_reopen {
+                let status: String =
+                    sqlx::query_scalar("SELECT status FROM issues WHERE id = ? AND project_id = ?")
+                        .bind(issue_id.to_string())
+                        .bind(project_id.to_string())
+                        .fetch_optional(&mut *tx)
+                        .await?
+                        .ok_or_else(|| Error::not_found("issue"))?;
+                status != IssueStatus::Unresolved.as_str()
+            } else {
+                false
+            };
             let sql = format!(
                 "UPDATE issues SET status = ?, muted_at = ?, muted_until = ?,
                  mute_threshold = ?, mute_window_seconds = ?, updated_at = ?
@@ -443,7 +456,7 @@ impl IssueRepository for SqliteIssueRepository {
                 .ok_or_else(|| Error::not_found("issue"))?;
             let issue = row_to_issue(&row)?;
             tx.commit().await?;
-            Ok(issue)
+            Ok(TriageOutcome { issue, reopened })
         })
         .await
     }
@@ -476,6 +489,12 @@ impl IssueRepository for SqliteIssueRepository {
 
         let mut sql = format!("SELECT {ISSUE_COLS} FROM issues WHERE project_id = ?");
         let mut binds = vec![project_id.to_string()];
+        if let Some(team_id) = filter.owning_team {
+            sql.push_str(
+                " AND EXISTS (SELECT 1 FROM projects WHERE id = issues.project_id AND team_id = ?)",
+            );
+            binds.push(team_id.to_string());
+        }
         let exact = [
             ("status", filter.status.map(|s| s.as_str().to_string())),
             ("level", filter.level),

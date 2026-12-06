@@ -1,6 +1,7 @@
 use chrono::{TimeDelta, TimeZone, Utc};
 use soika::adapters::{postgres::PgApiTokenRepository, sqlite::SqliteApiTokenRepository};
 use soika::{DbPool, build_state};
+use std::cell::Cell;
 
 use crate::fixtures::*;
 
@@ -43,7 +44,7 @@ async fn issuance_persists_only_salted_argon2id_hashes() {
         let invalid_secret = format!("soika_{}.{}", issued.token.id.simple(), "A".repeat(43));
         assert!(
             db.public_api_tokens
-                .authenticate(&invalid_secret, now)
+                .authenticate(&invalid_secret, || now)
                 .await
                 .unwrap()
                 .is_none()
@@ -84,27 +85,43 @@ async fn expires_at_the_ttl_boundary_and_never_tokens_require_revocation() {
     let expiry = now + TimeDelta::days(7);
     assert_eq!(finite.token.expires_at, Some(expiry));
     assert_eq!(never.token.expires_at, None);
+    let before_expiry = expiry - TimeDelta::microseconds(1);
+    let current = Cell::new(before_expiry);
     assert!(
         tokens
-            .authenticate(&finite.secret, expiry - TimeDelta::microseconds(1))
+            .authenticate(&finite.secret, || current.replace(expiry))
+            .await
+            .unwrap()
+            .is_none()
+    );
+    current.set(before_expiry);
+    assert!(matches!(
+        tokens
+            .rotate(&finite.token, || current.replace(expiry))
+            .await,
+        Err(Error::Conflict(_))
+    ));
+    assert!(
+        tokens
+            .authenticate(&finite.secret, || expiry - TimeDelta::microseconds(1))
             .await
             .unwrap()
             .is_some()
     );
     assert!(
         tokens
-            .authenticate(&finite.secret, expiry)
+            .authenticate(&finite.secret, || expiry)
             .await
             .unwrap()
             .is_none()
     );
     assert!(matches!(
-        tokens.rotate(&finite.token, expiry).await,
+        tokens.rotate(&finite.token, || expiry).await,
         Err(Error::Conflict(_))
     ));
     assert!(
         tokens
-            .authenticate(&never.secret, expiry)
+            .authenticate(&never.secret, || expiry)
             .await
             .unwrap()
             .is_some()
@@ -113,13 +130,13 @@ async fn expires_at_the_ttl_boundary_and_never_tokens_require_revocation() {
     assert!(!tokens.revoke(never.token.id, expiry).await.unwrap());
     assert!(
         tokens
-            .authenticate(&never.secret, expiry)
+            .authenticate(&never.secret, || expiry)
             .await
             .unwrap()
             .is_none()
     );
     assert!(matches!(
-        tokens.rotate(&never.token, expiry).await,
+        tokens.rotate(&never.token, || expiry).await,
         Err(Error::Conflict(_))
     ));
 
@@ -160,8 +177,8 @@ async fn exactly_one_rotation_from_the_same_revision_succeeds() {
 
     let rotation_time = now + TimeDelta::seconds(30);
     let (left, right) = tokio::join!(
-        tokens.rotate(&issued.token, rotation_time),
-        tokens.rotate(&issued.token, rotation_time),
+        tokens.rotate(&issued.token, || rotation_time),
+        tokens.rotate(&issued.token, || rotation_time),
     );
     let winner = match (left, right) {
         (Ok(winner), Err(Error::Conflict(_))) | (Err(Error::Conflict(_)), Ok(winner)) => winner,
@@ -175,27 +192,27 @@ async fn exactly_one_rotation_from_the_same_revision_succeeds() {
     assert_eq!(winner.token.revision, issued.token.revision + 1);
     assert!(
         tokens
-            .authenticate(&issued.secret, rotation_time)
+            .authenticate(&issued.secret, || rotation_time)
             .await
             .unwrap()
             .is_none()
     );
     let principal = tokens
-        .authenticate(&winner.secret, rotation_time)
+        .authenticate(&winner.secret, || rotation_time)
         .await
         .unwrap()
         .unwrap();
     assert_eq!(principal.id, winner.token.id);
 
     let (rotation, revoked) = tokio::join!(
-        tokens.rotate(&winner.token, rotation_time),
+        tokens.rotate(&winner.token, || rotation_time),
         tokens.revoke(winner.token.id, rotation_time),
     );
     assert!(revoked.unwrap());
     match rotation {
         Ok(rotated) => assert!(
             tokens
-                .authenticate(&rotated.secret, rotation_time)
+                .authenticate(&rotated.secret, || rotation_time)
                 .await
                 .unwrap()
                 .is_none()
@@ -205,7 +222,7 @@ async fn exactly_one_rotation_from_the_same_revision_succeeds() {
     }
     assert!(
         tokens
-            .authenticate(&winner.secret, rotation_time)
+            .authenticate(&winner.secret, || rotation_time)
             .await
             .unwrap()
             .is_none()
@@ -265,14 +282,14 @@ async fn deleting_scopes_removes_their_tokens_and_preserves_other_scopes() {
     db.teams.delete(team_id, Some(destination)).await.unwrap();
     assert!(
         tokens
-            .authenticate(&for_team.secret, now)
+            .authenticate(&for_team.secret, || now)
             .await
             .unwrap()
             .is_none()
     );
     assert!(
         tokens
-            .authenticate(&for_project.secret, now)
+            .authenticate(&for_project.secret, || now)
             .await
             .unwrap()
             .is_some()
@@ -290,7 +307,7 @@ async fn deleting_scopes_removes_their_tokens_and_preserves_other_scopes() {
     db.projects.delete(project_id).await.unwrap();
     assert!(
         tokens
-            .authenticate(&for_project.secret, now)
+            .authenticate(&for_project.secret, || now)
             .await
             .unwrap()
             .is_none()
@@ -306,7 +323,7 @@ async fn deleting_scopes_removes_their_tokens_and_preserves_other_scopes() {
     );
     assert!(
         tokens
-            .authenticate(&instance.secret, now)
+            .authenticate(&instance.secret, || now)
             .await
             .unwrap()
             .is_some()
@@ -323,7 +340,7 @@ async fn deleting_scopes_removes_their_tokens_and_preserves_other_scopes() {
     );
     assert!(
         tokens
-            .authenticate(&instance.secret, now)
+            .authenticate(&instance.secret, || now)
             .await
             .unwrap()
             .is_some()

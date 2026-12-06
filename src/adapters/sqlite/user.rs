@@ -7,7 +7,7 @@ use super::{
 use crate::config::WritePolicy;
 use crate::domain::{AuthProvider, Id, InstanceRole, Timestamp, User, UserStatus};
 use crate::error::{Error, Result};
-use crate::ports::{AccountCreation, NewUser, UserRepository, UserUpdate};
+use crate::ports::{AccountCreation, DirectoryUser, NewUser, UserRepository, UserUpdate};
 use async_trait::async_trait;
 use sqlx::FromRow;
 
@@ -198,6 +198,25 @@ impl UserRepository for SqliteUserRepository {
         .fetch_all(&self.db)
         .await?;
         rows.into_iter().map(UserRow::into_domain).collect()
+    }
+
+    async fn directory_page(&self, limit: i64, offset: i64) -> Result<Vec<DirectoryUser>> {
+        let rows = sqlx::query_as::<_, (String, String, String)>(
+            "SELECT id, email, display_name FROM users ORDER BY email COLLATE BINARY LIMIT ?1 OFFSET ?2",
+        )
+        .bind(limit)
+        .bind(offset)
+        .fetch_all(&self.db)
+        .await?;
+        rows.into_iter()
+            .map(|(id, email, display_name)| {
+                Ok(DirectoryUser {
+                    id: id_from_db(&id)?,
+                    email,
+                    display_name,
+                })
+            })
+            .collect()
     }
 
     async fn delete(&self, id: Id) -> Result<()> {
