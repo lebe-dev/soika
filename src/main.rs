@@ -133,8 +133,14 @@ async fn main() -> Result<()> {
 /// breadcrumbs.
 fn init_tracing() {
     use sentry::integrations::tracing::{EventFilter, default_event_filter};
+    use tracing_subscriber::filter::{LevelFilter, Targets};
 
     let filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info"));
+    // SDK wire logs include unredacted tool parameters and response data.
+    let mcp_wire_filter = Targets::new()
+        .with_default(LevelFilter::TRACE)
+        .with_target("rmcp::service", LevelFilter::INFO)
+        .with_target("rmcp::transport::streamable_http_server::tower", LevelFilter::INFO);
     let sentry_layer = sentry::integrations::tracing::layer().event_filter(|md| {
         // `tower-http`'s TraceLayer logs a generic `ERROR "response failed"` for
         // every 5xx. That carries no route or cause, so promoting it to its own
@@ -148,6 +154,7 @@ fn init_tracing() {
     });
     tracing_subscriber::registry()
         .with(filter)
+        .with(mcp_wire_filter)
         .with(tracing_subscriber::fmt::layer())
         .with(sentry_layer)
         .init();

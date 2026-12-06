@@ -101,13 +101,13 @@ fn project_name(name: &str) -> Result<&str> {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(super) struct NameRequest {
+pub(in crate::api) struct NameRequest {
     name: String,
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(super) struct CreateProjectRequest {
+pub(in crate::api) struct CreateProjectRequest {
     name: String,
     slug: Option<String>,
 }
@@ -195,11 +195,21 @@ pub(super) async fn create_team(
     State(state): State<AppState>,
     ApiJson(body): ApiJson<NameRequest>,
 ) -> std::result::Result<(StatusCode, Json<TeamView>), ApiError> {
+    let team = create_team_operation(&state, principal, body).await?;
+    Ok((StatusCode::CREATED, Json(team)))
+}
+
+pub(in crate::api) async fn create_team_operation(
+    state: &AppState,
+    principal: ApiTokenPrincipal,
+    body: NameRequest,
+) -> Result<TeamView> {
+    require_read_write(principal)?;
     require_instance(principal)?;
-    require_ui_management(&state, true)?;
+    require_ui_management(state, true)?;
     let team = state.teams.create(validate_team_name(&body.name)?).await?;
     tracing::info!(token_id = %principal.id, team_id = %team.id, "public API created team");
-    Ok((StatusCode::CREATED, Json(team.into())))
+    Ok(team.into())
 }
 
 pub(super) async fn create_project(
@@ -208,9 +218,20 @@ pub(super) async fn create_project(
     ApiPath(team_id): ApiPath<Id>,
     ApiJson(body): ApiJson<CreateProjectRequest>,
 ) -> std::result::Result<(StatusCode, Json<ProjectView>), ApiError> {
+    let project = create_project_operation(&state, principal, team_id, body).await?;
+    Ok((StatusCode::CREATED, Json(project)))
+}
+
+pub(in crate::api) async fn create_project_operation(
+    state: &AppState,
+    principal: ApiTokenPrincipal,
+    team_id: Id,
+    body: CreateProjectRequest,
+) -> Result<ProjectView> {
+    require_read_write(principal)?;
     require_team_scope(principal)?;
-    let team = scoped_team(&state, principal, team_id).await?;
-    require_ui_management(&state, false)?;
+    let team = scoped_team(state, principal, team_id).await?;
+    require_ui_management(state, false)?;
     let name = project_name(&body.name)?;
     let slug = body
         .slug
@@ -231,7 +252,7 @@ pub(super) async fn create_project(
         })
         .await?;
     tracing::info!(token_id = %principal.id, project_id = %project.id, team_id = %team.id, "public API created project");
-    Ok((StatusCode::CREATED, Json(project.into())))
+    Ok(project.into())
 }
 
 pub(super) async fn rename_project(
@@ -240,8 +261,20 @@ pub(super) async fn rename_project(
     ApiPath(project_id): ApiPath<Id>,
     ApiJson(body): ApiJson<NameRequest>,
 ) -> std::result::Result<Json<ProjectView>, ApiError> {
-    let project = scoped_project(&state, principal, project_id).await?;
-    require_ui_management(&state, false)?;
+    Ok(Json(
+        rename_project_operation(&state, principal, project_id, body).await?,
+    ))
+}
+
+pub(in crate::api) async fn rename_project_operation(
+    state: &AppState,
+    principal: ApiTokenPrincipal,
+    project_id: Id,
+    body: NameRequest,
+) -> Result<ProjectView> {
+    require_read_write(principal)?;
+    let project = scoped_project(state, principal, project_id).await?;
+    require_ui_management(state, false)?;
     let project = state
         .projects
         .rename_active(
@@ -251,7 +284,7 @@ pub(super) async fn rename_project(
         )
         .await?;
     tracing::info!(token_id = %principal.id, project_id = %project.id, "public API renamed project");
-    Ok(Json(project.into()))
+    Ok(project.into())
 }
 
 pub(super) async fn resolve(
@@ -259,14 +292,16 @@ pub(super) async fn resolve(
     State(state): State<AppState>,
     ApiPath((project_id, issue_id)): ApiPath<(Id, Id)>,
 ) -> std::result::Result<Json<IssueView>, ApiError> {
-    triage(
-        &state,
-        principal,
-        project_id,
-        issue_id,
-        IssueTriage::Resolve,
-    )
-    .await
+    Ok(Json(
+        triage(
+            &state,
+            principal,
+            project_id,
+            issue_id,
+            IssueTriage::Resolve,
+        )
+        .await?,
+    ))
 }
 
 pub(super) async fn unresolve(
@@ -274,19 +309,21 @@ pub(super) async fn unresolve(
     State(state): State<AppState>,
     ApiPath((project_id, issue_id)): ApiPath<(Id, Id)>,
 ) -> std::result::Result<Json<IssueView>, ApiError> {
-    triage(
-        &state,
-        principal,
-        project_id,
-        issue_id,
-        IssueTriage::Unresolve,
-    )
-    .await
+    Ok(Json(
+        triage(
+            &state,
+            principal,
+            project_id,
+            issue_id,
+            IssueTriage::Unresolve,
+        )
+        .await?,
+    ))
 }
 
 #[derive(Default, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct PublicMuteRequest {
+pub(in crate::api) struct PublicMuteRequest {
     duration_seconds: Option<i64>,
     events: Option<i64>,
     window_seconds: Option<i64>,
@@ -303,6 +340,19 @@ pub(super) async fn mute(
     } else {
         serde_json::from_slice(&body).map_err(|_| Error::validation("invalid JSON request body"))?
     };
+    Ok(Json(
+        mute_operation(&state, principal, project_id, issue_id, body).await?,
+    ))
+}
+
+pub(in crate::api) async fn mute_operation(
+    state: &AppState,
+    principal: ApiTokenPrincipal,
+    project_id: Id,
+    issue_id: Id,
+    body: PublicMuteRequest,
+) -> Result<IssueView> {
+    require_read_write(principal)?;
     let request = MuteRequest {
         duration_seconds: body.duration_seconds,
         events: body.events,
@@ -312,7 +362,7 @@ pub(super) async fn mute(
         .to_spec(state.clock.now())
         .map_err(Error::validation)?;
     triage(
-        &state,
+        state,
         principal,
         project_id,
         issue_id,
@@ -321,17 +371,18 @@ pub(super) async fn mute(
     .await
 }
 
-async fn triage(
+pub(in crate::api) async fn triage(
     state: &AppState,
     principal: ApiTokenPrincipal,
     project_id: Id,
     issue_id: Id,
     change: IssueTriage,
-) -> std::result::Result<Json<IssueView>, ApiError> {
+) -> Result<IssueView> {
+    require_read_write(principal)?;
     if let TokenScope::Project(id) = principal.scope
         && id != project_id
     {
-        return Err(Error::not_found("project").into());
+        return Err(Error::not_found("project"));
     }
     let issue = state
         .issues
@@ -344,12 +395,12 @@ async fn triage(
         )
         .await?;
     tracing::info!(token_id = %principal.id, %project_id, %issue_id, status = ?issue.status, "public API updated issue");
-    Ok(Json(issue.into()))
+    Ok(issue.into())
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(super) struct ContributorRequest {
+pub(in crate::api) struct ContributorRequest {
     user_id: Id,
 }
 
@@ -359,8 +410,19 @@ pub(super) async fn add_contributor(
     ApiPath(team_id): ApiPath<Id>,
     ApiJson(body): ApiJson<ContributorRequest>,
 ) -> std::result::Result<Json<MemberView>, ApiError> {
-    let user = change_contributor(&state, principal, team_id, body.user_id, true).await?;
-    Ok(Json((user, TeamRole::Contributor).into()))
+    Ok(Json(
+        add_contributor_operation(&state, principal, team_id, body).await?,
+    ))
+}
+
+pub(in crate::api) async fn add_contributor_operation(
+    state: &AppState,
+    principal: ApiTokenPrincipal,
+    team_id: Id,
+    body: ContributorRequest,
+) -> Result<MemberView> {
+    let user = change_contributor(state, principal, team_id, body.user_id, true).await?;
+    Ok((user, TeamRole::Contributor).into())
 }
 
 pub(super) async fn remove_contributor(
@@ -368,8 +430,18 @@ pub(super) async fn remove_contributor(
     State(state): State<AppState>,
     ApiPath((team_id, user_id)): ApiPath<(Id, Id)>,
 ) -> std::result::Result<StatusCode, ApiError> {
-    change_contributor(&state, principal, team_id, user_id, false).await?;
+    remove_contributor_operation(&state, principal, team_id, user_id).await?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+pub(in crate::api) async fn remove_contributor_operation(
+    state: &AppState,
+    principal: ApiTokenPrincipal,
+    team_id: Id,
+    user_id: Id,
+) -> Result<()> {
+    change_contributor(state, principal, team_id, user_id, false).await?;
+    Ok(())
 }
 
 async fn change_contributor(
@@ -379,6 +451,7 @@ async fn change_contributor(
     user_id: Id,
     present: bool,
 ) -> Result<User> {
+    require_read_write(principal)?;
     require_team_scope(principal)?;
     let team = scoped_team(state, principal, team_id).await?;
     require_ui_management(state, true)?;
