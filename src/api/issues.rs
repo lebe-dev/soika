@@ -361,7 +361,7 @@ impl MuteRequest {
     ///
     /// Rejects mixing the duration and event-rate shapes, a partial event-rate
     /// pair, and non-positive values.
-    fn to_spec(
+    pub(super) fn to_spec(
         &self,
         now: crate::domain::Timestamp,
     ) -> std::result::Result<MuteSpec, &'static str> {
@@ -375,7 +375,10 @@ impl MuteRequest {
             if secs <= 0 {
                 return Err("duration_seconds must be positive");
             }
-            return Ok(MuteSpec::Until(now + chrono::Duration::seconds(secs)));
+            let until = chrono::TimeDelta::try_seconds(secs)
+                .and_then(|duration| now.checked_add_signed(duration))
+                .ok_or("duration_seconds is out of range")?;
+            return Ok(MuteSpec::Until(until));
         }
 
         if has_rate {
@@ -384,6 +387,12 @@ impl MuteRequest {
             };
             if events <= 0 || window_seconds <= 0 {
                 return Err("events and window_seconds must be positive");
+            }
+            if chrono::TimeDelta::try_seconds(window_seconds)
+                .and_then(|window| now.checked_sub_signed(window))
+                .is_none()
+            {
+                return Err("window_seconds is out of range");
             }
             return Ok(MuteSpec::EventRate {
                 threshold: events,

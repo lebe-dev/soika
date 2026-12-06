@@ -1107,7 +1107,7 @@ pub async fn favorite(
 // ---------------------------------------------------------------------------
 
 /// Generate a fresh DSN public key (Sentry uses a 32-char hex string).
-fn generate_dsn_key() -> String {
+pub(super) fn generate_dsn_key() -> String {
     Id::new_v4().simple().to_string()
 }
 

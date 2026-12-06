@@ -19,7 +19,9 @@ use crate::adapters::retry::retry_write;
 use crate::config::WritePolicy;
 use crate::domain::{Id, Issue, IssueStatus, MuteSpec, Timestamp};
 use crate::error::{Error, Result};
-use crate::ports::{IssueFilter, IssueRepository, IssueSort, IssueUpsert, UpsertOutcome};
+use crate::ports::{
+    IssueFilter, IssueRepository, IssueSort, IssueTriage, IssueUpsert, UpsertOutcome,
+};
 use async_trait::async_trait;
 use sqlx::{AssertSqlSafe, FromRow, Postgres, Transaction};
 use std::collections::HashMap;
@@ -455,6 +457,41 @@ impl IssueRepository for PgIssueRepository {
         .await?;
         row.ok_or_else(|| Error::not_found(format!("issue {issue_id}")))?
             .into_domain()
+    }
+
+    async fn triage_scoped(
+        &self,
+        project_id: Id,
+        owning_team: Option<Id>,
+        issue_id: Id,
+        triage: IssueTriage,
+        now: Timestamp,
+    ) -> Result<Issue> {
+        let fields = triage.fields(now);
+        retry_write(&self.write, "triage scoped issue", || async {
+            let mut tx = self.db.begin().await?;
+            super::require_writable_project(&mut tx, project_id, owning_team).await?;
+            let row = sqlx::query_as::<_, IssueRow>(AssertSqlSafe(format!(
+                "UPDATE issues SET status = $1, muted_at = $2, muted_until = $3,
+                 mute_threshold = $4, mute_window_seconds = $5, updated_at = $6
+                 WHERE id = $7 AND project_id = $8 RETURNING {ISSUE_COLS}"
+            )))
+            .bind(fields.status.as_str())
+            .bind(fields.muted_at.map(ts))
+            .bind(fields.muted_until.map(ts))
+            .bind(fields.mute_threshold)
+            .bind(fields.mute_window_seconds)
+            .bind(ts(now))
+            .bind(issue_id)
+            .bind(project_id)
+            .fetch_optional(&mut *tx)
+            .await?
+            .ok_or_else(|| Error::not_found("issue"))?;
+            let issue = row.into_domain()?;
+            tx.commit().await?;
+            Ok(issue)
+        })
+        .await
     }
 
     async fn clear_expired_mutes(&self, now: Timestamp) -> Result<u64> {

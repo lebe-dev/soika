@@ -1,6 +1,8 @@
 //! PostgreSQL [`ProjectRepository`] adapter.
 
 use super::{Db, is_unique_violation, now, unique_short_id};
+use crate::adapters::retry::retry_write;
+use crate::config::WritePolicy;
 use crate::domain::{Id, Project, Timestamp};
 use crate::error::{Error, Result};
 use crate::ports::{NewProject, ProjectRepository, ProjectUpdate};
@@ -186,6 +188,19 @@ impl ProjectRepository for PgProjectRepository {
         .await?;
         row.map(Project::from)
             .ok_or_else(|| Error::not_found(format!("project {id}")))
+    }
+
+    async fn rename_active(&self, id: Id, owning_team: Option<Id>, name: &str) -> Result<Project> {
+        retry_write(&WritePolicy::default(), "rename active project", || async {
+            let mut tx = self.db.begin().await?;
+            super::require_writable_project(&mut tx, id, owning_team).await?;
+            let row = sqlx::query_as::<_, ProjectRow>(AssertSqlSafe(format!(
+                "UPDATE projects SET name = $1, updated_at = $2 WHERE id = $3 RETURNING {PROJECT_COLS}"
+            )))
+            .bind(name).bind(now()).bind(id).fetch_one(&mut *tx).await?;
+            tx.commit().await?;
+            Ok(Project::from(row))
+        }).await
     }
 
     async fn regenerate_dsn(&self, id: Id, new_dsn_public_key: String) -> Result<Project> {

@@ -59,6 +59,9 @@ pub trait ProjectRepository: Send + Sync {
 
     async fn update(&self, id: Id, update: ProjectUpdate) -> Result<Project>;
 
+    /// Rename an enabled project, optionally scoped to its current owning team.
+    async fn rename_active(&self, id: Id, owning_team: Option<Id>, name: &str) -> Result<Project>;
+
     /// Rotate the DSN public key (regenerate-dsn).
     async fn regenerate_dsn(&self, id: Id, new_dsn_public_key: String) -> Result<Project>;
 

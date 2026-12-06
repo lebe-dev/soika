@@ -162,7 +162,9 @@ async fn resurface_if_rate_exceeded(
         return Ok(None);
     };
 
-    let window_start = now - chrono::Duration::seconds(window_seconds.max(0));
+    let window_start = chrono::TimeDelta::try_seconds(window_seconds.max(0))
+        .and_then(|window| now.checked_sub_signed(window))
+        .unwrap_or(issue.first_seen);
     let since = issue
         .muted_at
         .map_or(window_start, |at| at.max(window_start));
@@ -202,7 +204,7 @@ mod tests {
     use super::*;
     use crate::domain::IssueStatus;
     use crate::error::Error;
-    use crate::ports::{IssueFilter, UpsertOutcome};
+    use crate::ports::{IssueFilter, IssueTriage, UpsertOutcome};
     use async_trait::async_trait;
     use chrono::{TimeZone, Utc};
     use serde_json::json;
@@ -355,6 +357,26 @@ mod tests {
                 }
             }
             Ok(issue.clone())
+        }
+
+        async fn triage_scoped(
+            &self,
+            project_id: Id,
+            _owning_team: Option<Id>,
+            issue_id: Id,
+            triage: IssueTriage,
+            now: Timestamp,
+        ) -> Result<Issue> {
+            let issue = self
+                .find_by_id(issue_id)
+                .await?
+                .filter(|issue| issue.project_id == project_id)
+                .ok_or_else(|| Error::not_found("issue"))?;
+            match triage {
+                IssueTriage::Resolve => self.set_status(issue.id, IssueStatus::Resolved).await,
+                IssueTriage::Unresolve => self.set_status(issue.id, IssueStatus::Unresolved).await,
+                IssueTriage::Mute(spec) => self.mute(issue.id, spec, now).await,
+            }
         }
 
         async fn clear_expired_mutes(&self, now: Timestamp) -> Result<u64> {

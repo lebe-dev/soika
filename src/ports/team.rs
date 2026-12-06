@@ -29,6 +29,8 @@ pub trait TeamRepository: Send + Sync {
     async fn set_member_role(&self, team_id: Id, user_id: Id, role: TeamRole)
     -> Result<TeamMember>;
     async fn remove_member(&self, team_id: Id, user_id: Id) -> Result<()>;
+    /// Add or remove a Contributor while protecting stored administrative roles.
+    async fn set_contributor(&self, team_id: Id, user_id: Id, present: bool) -> Result<()>;
     /// The team role of `user_id` in `team_id`, if a member.
     async fn member_role(&self, team_id: Id, user_id: Id) -> Result<Option<TeamRole>>;
     /// Members of a team joined with their user records and team role.
