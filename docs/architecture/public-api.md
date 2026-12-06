@@ -12,14 +12,16 @@ relationship between the project, issue, and event before returning a nested
 resource. Collections filter by scope before pagination. Event lists select
 metadata, and event details return the captured payload.
 
-The Streamable HTTP endpoint at `/api/mcp` uses the same bearer
-authentication and deployment flag. REST handlers and MCP read tools call
-shared operations for scope checks, pagination, and public response fields.
-MCP tool definitions map to public API v1 methods and paths.
+The Streamable HTTP endpoint at `/api/mcp` uses `PUBLIC_API_ENABLED` and
+authenticates the bearer token on each request. REST handlers and MCP tools
+call the same read and write operations. Tool discovery and `get_permissions`
+use the same scope and mode rules. Each tool call checks the current target.
 
 Renaming and triage recheck ownership and availability under a PostgreSQL row
 lock or a SQLite write lock. Contributor writes check the stored instance role
-and team membership in the same transaction as the change.
+and team membership in the same transaction as the change. Public API
+provisioning creates Members and rejects emails in `ADMIN_USERS`. When YAML
+manages teams, the creation transaction checks for team Admin grants.
 Deployment settings independently control project ownership and team ownership.
 
 The token service uses repository ports with SQLite and PostgreSQL adapters.
