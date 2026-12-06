@@ -1,4 +1,6 @@
 mod common;
+#[path = "public_api_v1/writes.rs"]
+mod writes;
 
 use std::sync::Arc;
 
@@ -145,11 +147,15 @@ impl Fixture {
     }
 
     async fn token(&self, scope: TokenScope) -> IssuedApiToken {
+        self.token_with_mode(scope, TokenMode::ReadOnly).await
+    }
+
+    async fn token_with_mode(&self, scope: TokenScope, mode: TokenMode) -> IssuedApiToken {
         self.state
             .public_api_tokens
             .issue(
                 scope,
-                TokenMode::ReadOnly,
+                mode,
                 self.user,
                 "Test",
                 TokenLifetime::Never,
