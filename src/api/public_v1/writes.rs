@@ -5,15 +5,21 @@ use axum::http::{StatusCode, request::Parts};
 use axum::response::Response;
 use serde::{Deserialize, de::DeserializeOwned};
 
-use super::views::{IssueView, MemberView, ProjectView, TeamView};
+use super::views::{IssueView, MemberView, ProjectView, TeamView, UserView};
 use super::{ApiError, ApiPath, scoped_project, scoped_team};
 use crate::api::issues::MuteRequest;
 use crate::api::projects::{generate_dsn_key, json_error};
 use crate::api::teams::validate_team_name;
+use crate::auth::handlers::{normalize_email, require_email_login, validate_password};
+use crate::auth::{email_domain_allowed, hash_password};
 use crate::config_sync::require_ui_management;
-use crate::domain::{ApiTokenPrincipal, Id, TeamRole, TokenMode, TokenScope, User, slugify};
+use crate::domain::config_file::ManagementSource;
+use crate::domain::{
+    ApiTokenPrincipal, AuthProvider, Id, InstanceRole, TeamRole, TokenMode, TokenScope, User,
+    UserStatus, normalize_display_name, slugify,
+};
 use crate::error::{Error, Result};
-use crate::ports::{IssueTriage, NewProject};
+use crate::ports::{IssueTriage, NewProject, NewUser};
 use crate::state::AppState;
 
 pub(super) struct ReadWriteToken(ApiTokenPrincipal);
@@ -95,15 +101,93 @@ fn project_name(name: &str) -> Result<&str> {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct NameRequest {
+pub(in crate::api) struct NameRequest {
     name: String,
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct CreateProjectRequest {
+pub(in crate::api) struct CreateProjectRequest {
     name: String,
     slug: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(in crate::api) struct CreateUserRequest {
+    email: String,
+    display_name: String,
+    password: Option<String>,
+}
+
+pub(super) async fn create_user(
+    ReadWriteToken(principal): ReadWriteToken,
+    State(state): State<AppState>,
+    ApiJson(body): ApiJson<CreateUserRequest>,
+) -> std::result::Result<(StatusCode, Json<UserView>), ApiError> {
+    let user = create_user_operation(&state, principal, body).await?;
+    Ok((StatusCode::CREATED, Json(user)))
+}
+
+pub(in crate::api) async fn create_user_operation(
+    state: &AppState,
+    principal: ApiTokenPrincipal,
+    body: CreateUserRequest,
+) -> Result<UserView> {
+    require_read_write(principal)?;
+    require_instance(principal)?;
+    let email = normalize_email(&body.email)?;
+    if state.config.admin_users.contains(&email) {
+        return Err(Error::Forbidden(
+            "email grants instance Owner access".into(),
+        ));
+    }
+    let display_name = normalize_display_name(&body.display_name)?;
+    let (auth_provider, status, password_hash) = if let Some(provider) = &state.oidc {
+        if body.password.is_some() {
+            return Err(Error::validation("omit the password when SSO is enabled"));
+        }
+        if !email_domain_allowed(&email, provider.allowed_email_domains()) {
+            return Err(Error::Forbidden("email domain is not allowed".into()));
+        }
+        let status = if provider.require_approval() {
+            UserStatus::Pending
+        } else {
+            UserStatus::Active
+        };
+        (AuthProvider::Oidc, status, String::new())
+    } else {
+        require_email_login(state)?;
+        let password = body
+            .password
+            .as_deref()
+            .ok_or_else(|| Error::validation("password is required for a local account"))?;
+        validate_password(password)?;
+        (
+            AuthProvider::Local,
+            UserStatus::Active,
+            hash_password(password)?,
+        )
+    };
+    let account = NewUser {
+        email,
+        display_name,
+        password_hash,
+        instance_role: InstanceRole::Member,
+        auth_provider,
+        status,
+    };
+    let result = if state.config.management.team_source == ManagementSource::Yaml {
+        state.users.create_without_team_admin_grant(account).await
+    } else {
+        state.users.create(account).await
+    };
+    let user = result.map_err(|error| match error {
+        Error::Conflict(_) => Error::Conflict("an account with this email already exists".into()),
+        error => error,
+    })?;
+    tracing::info!(token_id = %principal.id, user_id = %user.id, "public API created user");
+    Ok(user.into())
 }
 
 pub(super) async fn create_team(
@@ -115,7 +199,7 @@ pub(super) async fn create_team(
     Ok((StatusCode::CREATED, Json(team)))
 }
 
-pub(crate) async fn create_team_operation(
+pub(in crate::api) async fn create_team_operation(
     state: &AppState,
     principal: ApiTokenPrincipal,
     body: NameRequest,
@@ -138,7 +222,7 @@ pub(super) async fn create_project(
     Ok((StatusCode::CREATED, Json(project)))
 }
 
-pub(crate) async fn create_project_operation(
+pub(in crate::api) async fn create_project_operation(
     state: &AppState,
     principal: ApiTokenPrincipal,
     team_id: Id,
@@ -182,7 +266,7 @@ pub(super) async fn rename_project(
     ))
 }
 
-pub(crate) async fn rename_project_operation(
+pub(in crate::api) async fn rename_project_operation(
     state: &AppState,
     principal: ApiTokenPrincipal,
     project_id: Id,
@@ -239,7 +323,7 @@ pub(super) async fn unresolve(
 
 #[derive(Default, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct PublicMuteRequest {
+pub(in crate::api) struct PublicMuteRequest {
     duration_seconds: Option<i64>,
     events: Option<i64>,
     window_seconds: Option<i64>,
@@ -261,7 +345,7 @@ pub(super) async fn mute(
     ))
 }
 
-pub(crate) async fn mute_operation(
+pub(in crate::api) async fn mute_operation(
     state: &AppState,
     principal: ApiTokenPrincipal,
     project_id: Id,
@@ -287,7 +371,7 @@ pub(crate) async fn mute_operation(
     .await
 }
 
-pub(crate) async fn triage(
+pub(in crate::api) async fn triage(
     state: &AppState,
     principal: ApiTokenPrincipal,
     project_id: Id,
@@ -316,7 +400,7 @@ pub(crate) async fn triage(
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct ContributorRequest {
+pub(in crate::api) struct ContributorRequest {
     user_id: Id,
 }
 
@@ -331,7 +415,7 @@ pub(super) async fn add_contributor(
     ))
 }
 
-pub(crate) async fn add_contributor_operation(
+pub(in crate::api) async fn add_contributor_operation(
     state: &AppState,
     principal: ApiTokenPrincipal,
     team_id: Id,
@@ -350,7 +434,7 @@ pub(super) async fn remove_contributor(
     Ok(StatusCode::NO_CONTENT)
 }
 
-pub(crate) async fn remove_contributor_operation(
+pub(in crate::api) async fn remove_contributor_operation(
     state: &AppState,
     principal: ApiTokenPrincipal,
     team_id: Id,

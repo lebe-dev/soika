@@ -513,3 +513,229 @@ async fn contributor_operations_preserve_protected_accounts_and_concurrent_admin
         Some(TeamRole::Admin)
     );
 }
+
+const USERS: &str = "/api/v1/users";
+const INITIAL_PASSWORD: &str = "ordinary-initial-password";
+
+fn account(email: &str) -> Value {
+    json!({
+        "email": email,
+        "display_name": "  Ordinary User  ",
+        "password": INITIAL_PASSWORD,
+    })
+}
+
+#[tokio::test]
+async fn provisions_local_member_once_without_exposing_or_replacing_credentials() {
+    let mut fixture = Fixture::new().await;
+    let team = fixture.team("Team").await;
+    let read_only = fixture.token(TokenScope::Instance).await;
+    let team_writer = fixture
+        .token_with_mode(TokenScope::Team(team), TokenMode::ReadWrite)
+        .await;
+    let writer = fixture
+        .token_with_mode(TokenScope::Instance, TokenMode::ReadWrite)
+        .await;
+    Arc::make_mut(&mut fixture.state.config).admin_users =
+        AdminUsers::parse("configured-owner@example.com").unwrap();
+    let app = fixture.router(true);
+
+    for token in [&read_only, &team_writer] {
+        assert_eq!(
+            request(
+                &app,
+                Method::POST,
+                USERS,
+                &token.secret,
+                Some(account("member@example.com")),
+            )
+            .await
+            .0,
+            StatusCode::FORBIDDEN
+        );
+    }
+
+    for (body, expected) in [
+        (
+            account("  CONFIGURED-OWNER@example.com "),
+            StatusCode::FORBIDDEN,
+        ),
+        (account("bad email"), StatusCode::BAD_REQUEST),
+        (
+            json!({"email": "member@example.com", "display_name": "Member"}),
+            StatusCode::BAD_REQUEST,
+        ),
+        (
+            json!({
+                "email": "member@example.com",
+                "display_name": "Member",
+                "password": INITIAL_PASSWORD,
+                "instance_role": "owner",
+            }),
+            StatusCode::BAD_REQUEST,
+        ),
+    ] {
+        assert_eq!(
+            request(&app, Method::POST, USERS, &writer.secret, Some(body))
+                .await
+                .0,
+            expected
+        );
+    }
+
+    let create = || {
+        request(
+            &app,
+            Method::POST,
+            USERS,
+            &writer.secret,
+            Some(account("  Member@EXAMPLE.COM  ")),
+        )
+    };
+    let (first, second) = tokio::join!(create(), create());
+    let (created, duplicate) = if first.0 == StatusCode::CREATED {
+        (first, second)
+    } else {
+        (second, first)
+    };
+    assert_eq!(created.0, StatusCode::CREATED);
+    assert_eq!(duplicate.0, StatusCode::CONFLICT);
+    let user = fixture
+        .state
+        .users
+        .find_by_email("member@example.com")
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        created.1,
+        json!({"id": user.id, "email": user.email, "display_name": "Ordinary User"})
+    );
+    assert_eq!(user.instance_role, InstanceRole::Member);
+    assert_eq!(user.auth_provider, AuthProvider::Local);
+    assert_eq!(user.status, UserStatus::Active);
+    assert!(soika::auth::verify_password(INITIAL_PASSWORD, &user.password_hash).unwrap());
+    assert_eq!(
+        request(
+            &app,
+            Method::POST,
+            USERS,
+            &writer.secret,
+            Some(account("owner@example.com")),
+        )
+        .await
+        .0,
+        StatusCode::CONFLICT
+    );
+    let owner = fixture
+        .state
+        .users
+        .find_by_id(fixture.user)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(owner.instance_role, InstanceRole::Owner);
+    assert_eq!(owner.password_hash, "internal-credential");
+    assert_eq!(fixture.state.users.count().await.unwrap(), 2);
+}
+
+struct ProvisioningOidc {
+    domains: Vec<String>,
+}
+
+#[async_trait::async_trait]
+impl soika::auth::OidcProvider for ProvisioningOidc {
+    fn authorize_url(&self) -> soika::auth::AuthorizeRequest {
+        unreachable!("provisioning does not initiate SSO")
+    }
+
+    async fn exchange_code(
+        &self,
+        _: String,
+        _: openidconnect::PkceCodeVerifier,
+        _: openidconnect::Nonce,
+    ) -> soika::Result<soika::auth::OidcClaims> {
+        unreachable!("provisioning does not exchange authorization codes")
+    }
+
+    fn provider_name(&self) -> &str {
+        "Fixture"
+    }
+
+    fn allowed_email_domains(&self) -> &[String] {
+        &self.domains
+    }
+
+    fn require_approval(&self) -> bool {
+        true
+    }
+}
+
+#[tokio::test]
+async fn provisions_pending_sso_members_without_credentials_or_yaml_admin_grants() {
+    let mut fixture = Fixture::new().await;
+    fixture.state.oidc = Some(Arc::new(ProvisioningOidc {
+        domains: vec!["example.com".into()],
+    }));
+    let settings = &mut Arc::make_mut(&mut fixture.state.config).management;
+    settings.team_source = ManagementSource::Yaml;
+    let yaml = soika::domain::config_file::parse(
+        "version: 1\nteams:\n  - name: Managed\n    members:\n      - email: granted@example.com\n        role: admin\n",
+        settings,
+    )
+    .unwrap();
+    fixture
+        .state
+        .config_sync
+        .apply(&yaml, settings, 1000)
+        .await
+        .unwrap();
+
+    let writer = fixture
+        .token_with_mode(TokenScope::Instance, TokenMode::ReadWrite)
+        .await;
+    let app = fixture.router(true);
+    for (body, expected) in [
+        (
+            json!({"email": "  GRANTED@example.com  ", "display_name": "Member"}),
+            StatusCode::FORBIDDEN,
+        ),
+        (
+            json!({"email": "someone@other.test", "display_name": "Member"}),
+            StatusCode::FORBIDDEN,
+        ),
+        (account("member@example.com"), StatusCode::BAD_REQUEST),
+    ] {
+        assert_eq!(
+            request(&app, Method::POST, USERS, &writer.secret, Some(body))
+                .await
+                .0,
+            expected
+        );
+    }
+    let (status, body) = request(
+        &app,
+        Method::POST,
+        USERS,
+        &writer.secret,
+        Some(json!({"email": "member@example.com", "display_name": "Member"})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let user = fixture
+        .state
+        .users
+        .find_by_email("member@example.com")
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        body,
+        json!({"id": user.id, "email": user.email, "display_name": "Member"})
+    );
+    assert_eq!(user.instance_role, InstanceRole::Member);
+    assert_eq!(user.auth_provider, AuthProvider::Oidc);
+    assert_eq!(user.status, UserStatus::Pending);
+    assert!(user.password_hash.is_empty());
+    assert_eq!(fixture.state.users.count().await.unwrap(), 2);
+}

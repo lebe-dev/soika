@@ -5,7 +5,7 @@ use crate::adapters::retry::retry_write;
 use crate::config::WritePolicy;
 use crate::domain::{AuthProvider, Id, InstanceRole, Timestamp, User, UserStatus};
 use crate::error::{Error, Result};
-use crate::ports::{NewUser, UserRepository, UserUpdate};
+use crate::ports::{AccountCreation, NewUser, UserRepository, UserUpdate};
 use async_trait::async_trait;
 use sqlx::{FromRow, Postgres, QueryBuilder};
 
@@ -69,13 +69,18 @@ const SELECT_USER: &str = "SELECT id, email, display_name, password_hash, instan
 #[async_trait]
 impl UserRepository for PgUserRepository {
     async fn create(&self, new: NewUser) -> Result<User> {
-        self.create_account(new, false).await
+        self.create_account(new, AccountCreation::Regular).await
+    }
+    async fn create_without_team_admin_grant(&self, new: NewUser) -> Result<User> {
+        self.create_account(new, AccountCreation::RejectTeamAdminGrant)
+            .await
     }
     async fn create_initial_owner(&self, new: NewUser) -> Result<User> {
         if new.instance_role != InstanceRole::Owner {
             return Err(Error::validation("initial account must be an owner"));
         }
-        self.create_account(new, true).await
+        self.create_account(new, AccountCreation::InitialOwner)
+            .await
     }
 
     async fn find_by_id(&self, id: Id) -> Result<Option<User>> {
@@ -314,7 +319,7 @@ impl UserRepository for PgUserRepository {
 }
 
 impl PgUserRepository {
-    async fn create_account(&self, new: NewUser, initial_owner: bool) -> Result<User> {
+    async fn create_account(&self, new: NewUser, creation: AccountCreation) -> Result<User> {
         let id = Id::new_v4();
         let now = now();
 
@@ -323,7 +328,22 @@ impl PgUserRepository {
             "create user with default teams",
             || async {
                 let mut tx = self.db.begin().await?;
-                if initial_owner {
+                if creation == AccountCreation::RejectTeamAdminGrant {
+                    sqlx::query("LOCK TABLE team_member_grants IN SHARE MODE")
+                        .execute(&mut *tx)
+                        .await?;
+                    let granted: bool = sqlx::query_scalar(
+                        "SELECT EXISTS(SELECT 1 FROM team_member_grants \
+                         WHERE email = $1 AND role = 'admin')",
+                    )
+                    .bind(new.email.to_lowercase())
+                    .fetch_one(&mut *tx)
+                    .await?;
+                    if granted {
+                        return Err(Error::Forbidden("email grants team Admin access".into()));
+                    }
+                }
+                if creation == AccountCreation::InitialOwner {
                     sqlx::query("SELECT id FROM service_settings WHERE id = 1 FOR UPDATE")
                         .execute(&mut *tx)
                         .await?;
