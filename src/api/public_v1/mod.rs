@@ -3,7 +3,7 @@
 pub(super) mod read_operations;
 mod reads;
 mod views;
-mod writes;
+pub(crate) mod writes;
 
 use axum::Router;
 use axum::extract::{FromRequestParts, Path, Query, Request, State};
