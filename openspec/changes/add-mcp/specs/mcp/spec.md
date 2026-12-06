@@ -6,16 +6,27 @@ MCP clients can use Soika's public API operations and discover what their curren
 
 ## ADDED Requirements
 
-### Requirement: MCP endpoint follows public API availability
-Soika SHALL expose Streamable HTTP at `/api/mcp` when `PUBLIC_API_ENABLED` is true. While the flag is false, the endpoint SHALL return HTTP 404.
+### Requirement: MCP endpoint requires both deployment flags
+Soika SHALL expose Streamable HTTP at `/api/mcp` when both `PUBLIC_API_ENABLED` and `MCP_ENABLED` are true. `MCP_ENABLED` SHALL default to `false`. If either flag is false, the endpoint SHALL return HTTP 404.
+
+#### Scenario: MCP is disabled by default
+- **GIVEN** `PUBLIC_API_ENABLED=true` and the client has an active API token
+- **WHEN** the client requests `/api/mcp` with `MCP_ENABLED` unset
+- **THEN** Soika returns HTTP 404
+- **AND** the token can still access eligible public API v1 operations
+
+#### Scenario: MCP is explicitly disabled
+- **GIVEN** `PUBLIC_API_ENABLED=true` and the client has an active API token
+- **WHEN** the client requests `/api/mcp` with `MCP_ENABLED=false`
+- **THEN** Soika returns HTTP 404
 
 #### Scenario: The public API is disabled
-- **GIVEN** the client has an active API token
+- **GIVEN** `MCP_ENABLED=true` and the client has an active API token
 - **WHEN** the client requests `/api/mcp` with `PUBLIC_API_ENABLED=false`
 - **THEN** Soika returns HTTP 404
 
 #### Scenario: A client connects over HTTP
-- **GIVEN** the public API is enabled and the client has an active API token
+- **GIVEN** both deployment flags are true and the client has an active API token
 - **WHEN** the client connects to `/api/mcp` over Streamable HTTP
 - **THEN** the client can discover and call tools using the supported MCP protocol
 

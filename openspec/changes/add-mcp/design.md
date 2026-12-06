@@ -12,7 +12,7 @@ Keep MCP in the existing Axum server and binary. Reuse the public API's token st
 
 ### Use one endpoint on the existing router
 
-Mount `/api/mcp` before the SPA fallback. Keep it outside the session-cookie and ingestion CORS layers. Reuse the public API availability and bearer authentication path to resolve the same token principal on each request. Validate the HTTP Origin when present against the configured public origin.
+Mount `/api/mcp` before the SPA fallback. Keep it outside the session-cookie and ingestion CORS layers. Check both deployment flags before authenticating the request. Reuse public API bearer authentication to resolve the same token principal on each request. Validate the HTTP Origin when present against the configured public origin.
 
 Use Streamable HTTP with JSON responses for ordinary tool calls. The operations require neither server-initiated updates nor a separate process. Choose the protocol revisions supported by the Rust SDK and verify compatibility with a client that accepts a configured Bearer header. Document the verified client setup and supported revisions. [Streamable HTTP](https://modelcontextprotocol.io/specification/2026-07-28/basic/transports) · [Bearer header configuration](https://ruby.sdk.modelcontextprotocol.io/client/authorization/)
 
@@ -36,4 +36,4 @@ Use the same scope and mode rules for `tools/list` and `get_permissions`. Includ
 
 ## Deployment
 
-The existing API flag controls access after deployment. Existing active tokens work with MCP when the flag is enabled. Disabling the flag suspends both interfaces and preserves token expiry. The change requires no database migration.
+Set `PUBLIC_API_ENABLED=true` and `MCP_ENABLED=true` and restart Soika to enable MCP. `MCP_ENABLED` defaults to `false` and controls `/api/mcp` only. Disabling `PUBLIC_API_ENABLED` suspends both interfaces. Both flags preserve existing tokens and their expiry. The change requires no database migration.

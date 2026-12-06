@@ -3,7 +3,7 @@
 ## 1. Transport and authentication
 
 - [x] 1.1 Mount the Streamable HTTP endpoint and reuse public API token authentication. Test protocol discovery, the disabled endpoint, valid bearer tokens, missing or invalid credentials, session-only requests, expiry, revocation, rotation, and invalid origins.
-- [x] 1.2 Document the supported MCP protocol revisions, the shared API flag, and client Bearer header setup in the operator guide. Verify the setup by connecting a supported client to a running Soika instance.
+- [x] 1.2 Document the supported MCP protocol revisions and client Bearer header setup in the operator guide. Verify the setup by connecting a supported client to a running Soika instance.
 
 ## 2. Public API operations
 
@@ -19,3 +19,7 @@
 
 - [x] 4.1 Use one token through REST and MCP against the running binary. Verify a read and an authorized write, rotate the token, verify rejection of the old secret in both interfaces, and verify that disabling the API suspends both interfaces.
 - [x] 4.2 Run the backend suite and lint with `just test-backend` and `just lint`. Run the public API repository integration tests against SQLite and PostgreSQL.
+
+## 5. MCP deployment flag
+
+- [ ] 5.1 Add `MCP_ENABLED` with a default of `false`. Require both flags for `/api/mcp` and return HTTP 404 when either flag is false. Add `MCP_ENABLED=false` to `.env.example` and document both flags in the operator guide and architecture documentation. Extend the configuration and transport tests to cover the unset flag, an explicit `false`, a disabled public API, and both flags enabled. Verify public API v1 access with MCP disabled.

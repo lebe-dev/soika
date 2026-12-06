@@ -7,7 +7,7 @@ Integrations that use the Model Context Protocol (MCP) need access to Soika's pu
 ## What changes
 
 - Expose MCP at `/api/mcp` over Streamable HTTP in the Soika binary.
-- Use existing public API bearer tokens and the `PUBLIC_API_ENABLED` switch.
+- Use existing public API bearer tokens. Require `PUBLIC_API_ENABLED=true` and `MCP_ENABLED=true` to enable the MCP endpoint. `MCP_ENABLED` defaults to `false`.
 - Provide an MCP tool for each public API v1 operation. Apply the same authorization rules through both interfaces.
 - Add a `get_permissions` tool that describes the current token's scope, mode, and permitted operations with their conditions.
 
