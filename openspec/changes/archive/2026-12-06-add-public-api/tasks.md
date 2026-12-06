@@ -20,6 +20,13 @@
 - [x] 4.1 Add token settings at instance, team, and project level. Verify the permitted scope and mode, TTL presets and custom input, one-time secret display, rotation confirmation, and revocation.
 - [x] 4.2 Show effective issuance policy and deployment availability. Verify YAML-locked policy controls and disabled token controls, including the configuration notice, hover highlight, and reduced-motion behavior.
 
-## 5. Integration verification
+## 5. Granular token permissions
 
-- [ ] 5.1 Verify the embedded UI can issue, use, rotate, and revoke a token against the running service. Disable and re-enable the API with an existing token and verify the disabled notice, HTTP 404, and original expiry. Run the backend and frontend tests and lint, then build the embedded frontend.
+- [x] 5.1 Add explicit permission grants to token storage and backfill existing modes in SQLite and PostgreSQL. Verify that migrated credentials, resource scopes, expiry, revocation state, and allowed operations match the original records. Verify that new operations require an explicit grant.
+- [x] 5.2 Validate permission sets at issuance and rotation. Verify that issuance rejects empty, unknown, out-of-scope, and policy-blocked grants. Cover delegated Contributor read access, denial of writes for Contributors, and rotation that preserves the exact grants and expiry. Document how existing UI and YAML issuance policies apply to granular grants.
+- [x] 5.3 Require the operation permission in the shared REST and MCP authorization path. Test independent triage actions, read denial for triage-only tokens, and protected resources with an otherwise eligible grant. Verify that MCP discovery, direct calls, and `get_permissions` use the same permission requirements. Document the REST route permissions and MCP permission response.
+- [x] 5.4 Add individual permission selection and grant display to the token settings UI. Verify selection is limited by scope and effective policy. Verify that a write-only grant can be issued and that the token list and rotation confirmation show the exact grants.
+
+## 6. Integration verification
+
+- [x] 6.1 Use the embedded UI to issue a project token with only resolve, unresolve, and mute permissions. Verify all three actions against the running service and verify HTTP 403 for an issue read and a project rename. Rotate and revoke the token. Disable and re-enable the API with an existing token and verify the disabled notice, HTTP 404, and original expiry. Run the backend and frontend tests and lint, then build the embedded frontend.
