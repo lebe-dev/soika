@@ -134,6 +134,7 @@ webauthn-rs-core = { version = "=0.6.1-dev", default-features = false }
 proguard = { version = "5.10.5", features = ["uuid"] }
 sha1_smol = "1.0.1"
 zip = { version = "9.5.0", default-features = false, features = ["deflate"] }
+rmcp = { version = "3.12.1", default-features = false, features = ["server", "transport-streamable-http-server"] }
 
 [dev-dependencies]
 tower = { version = "0.5.3", features = ["util"] }
