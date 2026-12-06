@@ -125,14 +125,18 @@ fn deletion_plan_checks_final_ownership_and_aggregates_errors() {
 #[test]
 fn example_configuration_file_is_valid() {
     let text = include_str!("../config.example.yaml");
-    let settings = ManagementSettings {
+    let mut settings = ManagementSettings {
         service_source: ManagementSource::Env,
         ..yaml_settings()
     };
+    settings.public_api.policy_source = ManagementSource::Yaml;
     let file = parse(text, &settings).expect("config.example.yaml must parse");
     validate_references(&file, &[]).expect("example projects must reference example teams");
     assert_eq!(file.projects.as_ref().map(Vec::len), Some(2));
     assert_eq!(file.teams.as_ref().map(Vec::len), Some(2));
     assert_eq!(file.alertmanager_project_labels.len(), 2);
+    let policy = file.public_api.unwrap();
+    assert_eq!(policy.instance.admin_read_write, Some(false));
+    assert_eq!(policy.teams["Platform"].contributor_read_only, Some(true));
     parse(text, &ManagementSettings::default()).expect("UI-managed sections are ignored");
 }

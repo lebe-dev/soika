@@ -53,7 +53,13 @@ fn read_configuration(settings: &ManagementSettings) -> Result<(ConfigFile, bool
     let mut value: serde_yaml_ng::Value = serde_yaml_ng::from_str(&text)
         .map_err(|_| Error::validation("invalid configuration YAML"))?;
     discard_ui_sections(&mut value, settings);
-    visit(&mut value)?;
+    if let Some(sections) = value.as_mapping_mut() {
+        for (key, section) in sections {
+            if key.as_str() != Some("public_api") {
+                visit(section)?;
+            }
+        }
+    }
     let expanded = serde_yaml_ng::to_string(&value)
         .map_err(|_| Error::validation("invalid configuration YAML"))?;
     let desired = parse(&expanded, settings)?;
@@ -87,9 +93,6 @@ fn apply_alertmanager_labels(
 }
 pub async fn synchronize(mut state: AppState) -> Result<AppState> {
     let settings = &state.config.management;
-    let enabled = settings.project_source == ManagementSource::Yaml
-        || settings.team_source == ManagementSource::Yaml
-        || settings.notification_source == ManagementSource::Yaml;
     let mut desired = ConfigFile {
         version: 1,
         ..Default::default()
@@ -107,7 +110,7 @@ pub async fn synchronize(mut state: AppState) -> Result<AppState> {
     } else {
         false
     };
-    if enabled || env_file_exists {
+    if settings.uses_yaml() || env_file_exists {
         (desired, default_file) = read_configuration(settings)?;
         let has_groups = desired
             .teams

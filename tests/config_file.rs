@@ -34,6 +34,75 @@ fn ui_sections_are_ignored_even_when_their_content_is_not_a_valid_entity() {
 }
 
 #[test]
+fn public_api_yaml_reads_policy_independently_of_resource_management() {
+    let mut settings = ManagementSettings::default();
+    let yaml = r#"
+version: 1
+teams: ignored
+projects: ignored
+public_api:
+  instance:
+    admin_read_write: false
+  teams:
+    Platform:
+      contributor_read_only: true
+  projects:
+    backend-api:
+      contributor_read_only: false
+"#;
+    assert!(parse(yaml, &settings).unwrap().public_api.is_none());
+    settings.public_api.policy_source = ManagementSource::Yaml;
+    let file = parse(yaml, &settings).unwrap();
+    assert!(file.teams.is_none());
+    assert!(file.projects.is_none());
+    let policy = file.public_api.unwrap();
+    assert_eq!(policy.instance.admin_read_only, None);
+    assert_eq!(policy.instance.admin_read_write, Some(false));
+    assert_eq!(policy.teams["Platform"].contributor_read_only, Some(true));
+    assert_eq!(
+        policy.projects["backend-api"].contributor_read_only,
+        Some(false)
+    );
+    assert!(parse("version: 1", &settings).is_err());
+    assert!(parse("version: 1\npublic_api: {}", &settings).is_ok());
+}
+
+#[test]
+fn public_api_yaml_rejects_invalid_policies() {
+    let mut settings = ManagementSettings::default();
+    settings.public_api.policy_source = ManagementSource::Yaml;
+    for policy in [
+        "[]",
+        "{instance: {admin_read_write: sometimes}}",
+        "{instance: {contributor_read_write: true}}",
+        "{teams: {' ': {}}}",
+        "{projects: {Invalid_Slug: {}}}",
+        "{projects: {api: {}, api: {admin_read_only: false}}}",
+    ] {
+        let yaml = format!("version: 1\npublic_api: {policy}");
+        assert!(parse(&yaml, &settings).is_err(), "{policy}");
+    }
+}
+
+#[test]
+fn public_api_yaml_rejects_token_secrets_without_echoing_them() {
+    let mut settings = ManagementSettings::default();
+    for source in [ManagementSource::Ui, ManagementSource::Yaml] {
+        settings.public_api.policy_source = source;
+        for policy in [
+            "{tokens: [{secret: private-canary}]}",
+            "{instance: {token: private-canary}}",
+            "{teams: {Platform: {secret: private-canary}}}",
+            "{projects: {backend-api: {secret_hash: private-canary}}}",
+        ] {
+            let yaml = format!("version: 1\npublic_api: {policy}");
+            let error = parse(&yaml, &settings).unwrap_err().to_string();
+            assert!(!error.contains("private-canary"), "{error}");
+        }
+    }
+}
+
+#[test]
 fn notification_source_is_independent_and_requires_valid_yaml_section() {
     use soika::domain::config_file::*;
     let mut settings = ManagementSettings::default();

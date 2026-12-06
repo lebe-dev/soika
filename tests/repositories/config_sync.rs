@@ -380,6 +380,23 @@ async fn startup_expands_yaml_scalars_and_ignores_ui_sections() {
 }
 
 #[tokio::test]
+async fn startup_loads_public_api_yaml_with_ui_managed_teams_and_projects() {
+    let mut settings = ManagementSettings::default();
+    settings.public_api.policy_source = ManagementSource::Yaml;
+    let mut state = test_db().await;
+    let file = ConfigFixture::new("version: 1\npublic_api: {}\n");
+    file.configure(&mut state, settings.clone());
+    let mut state = soika::config_sync::synchronize(state).await.unwrap();
+    assert!(state.sync_report.loaded);
+
+    let invalid =
+        ConfigFixture::new("version: 1\npublic_api: {instance: {secret: '${private-canary}'}}\n");
+    invalid.configure(&mut state, settings);
+    let error = soika::config_sync::synchronize(state).await.err().unwrap();
+    assert!(!error.to_string().contains("private-canary"));
+}
+
+#[tokio::test]
 async fn startup_rejects_invalid_or_unexpandable_yaml_and_unsupported_groups() {
     for text in [
         "version: [",

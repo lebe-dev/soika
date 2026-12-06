@@ -584,8 +584,8 @@ file status and the last synchronization report.
 `SERVICE_MANAGEMENT_SOURCE` selects `ui` or `env` for notification settings and locks the organization name to `ORGANIZATION_NAME` in env mode; see [Notifications](NOTIFICATIONS.md).
 
 `CONFIG_PATH` defaults to `/etc/soika/config.yaml`. A readable, valid file is
-required whenever either source is `yaml`. `version: 1` and the section for each
-YAML-managed type are mandatory; empty sections must be explicit. Unknown fields,
+required whenever a management source is `yaml`. Include `version: 1` and an
+explicit section for each YAML-managed type, even if empty. Unknown fields,
 duplicate keys/entities, invalid slugs, retention values and webhook URLs fail
 startup. Sections for UI-managed types are ignored. For local development use
 `CONFIG_PATH=deploy/config.yaml`. The repository root contains a commented
@@ -712,6 +712,45 @@ Passkeys and SSO are mutually exclusive: disable one before upgrading if both
 were enabled. Under SSO, old local non-Owner sessions are rejected and the first
 SSO login converts matching local accounts to SSO-only, revoking their password,
 passkeys and previous sessions. Effective Owners retain the documented fallback.
+
+## Public API deployment
+
+Set `PUBLIC_API_ENABLED=true` and restart Soika to enable `/api/v1` and token
+lifecycle operations. The default is `false`. While disabled, those endpoints
+return HTTP 404. Stored tokens keep their original expiry times.
+
+`PUBLIC_API_POLICY_SOURCE` defaults to `ui`, which stores issuance policies in
+the database. Set it to `yaml` to manage these policies through `CONFIG_PATH`.
+This setting applies independently of project and team management and
+requires a valid `public_api` section even while the public API is disabled.
+Use `public_api: {}` for the default policy. Soika generates token secrets and
+rejects token or secret fields in the file.
+
+Use team names and project slugs to identify resources in the file. An
+omitted rule inherits broader restrictions. Set `admin_read_only` or
+`admin_read_write` to `false` to block issuance in that mode. Set
+`contributor_read_only: true` on a team or project to delegate Read Only issuance
+to its Contributors. A broader `false` takes precedence.
+
+This policy allows Platform Contributors to issue team-scoped Read Only tokens.
+They can issue project-scoped Read Only tokens for Platform projects other than
+`backend-api`. It blocks Read-Write issuance at all scopes.
+
+```yaml
+version: 1
+public_api:
+  instance:
+    admin_read_write: false
+  teams:
+    Platform:
+      contributor_read_only: true
+  projects:
+    backend-api:
+      contributor_read_only: false
+```
+
+If projects or teams also use YAML management, include their resource sections
+in the same file. Restart Soika to apply YAML policy changes.
 
 ## SPA configuration API
 

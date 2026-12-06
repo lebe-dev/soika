@@ -1056,6 +1056,10 @@ fn management_from_env() -> Result<crate::domain::config_file::ManagementSetting
         } else {
             source("NOTIFICATION_MANAGEMENT_SOURCE")?
         },
+        public_api: PublicApiSettings {
+            enabled: parse_bool(&env_or("PUBLIC_API_ENABLED", "false")),
+            policy_source: source("PUBLIC_API_POLICY_SOURCE")?,
+        },
         project_orphan_policy: policy("PROJECT_ORPHAN_POLICY")?,
         team_orphan_policy: policy("TEAM_ORPHAN_POLICY")?,
     })
@@ -1397,6 +1401,69 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn public_api_deployment_defaults_and_sources_are_independent() {
+        use crate::domain::config_file::ManagementSource;
+
+        let _guard = ENV_LOCK.lock().unwrap();
+        let keys = [
+            "PUBLIC_API_ENABLED",
+            "PUBLIC_API_POLICY_SOURCE",
+            "PROJECT_MANAGEMENT_SOURCE",
+            "TEAM_MANAGEMENT_SOURCE",
+        ];
+        let previous = keys.map(std::env::var_os);
+        unsafe {
+            for key in keys {
+                std::env::remove_var(key);
+            }
+        }
+        let defaults = management_from_env();
+        unsafe {
+            std::env::set_var("PUBLIC_API_POLICY_SOURCE", "yaml");
+        }
+        let yaml = management_from_env();
+        unsafe {
+            std::env::set_var("PUBLIC_API_ENABLED", "true");
+            std::env::set_var("PUBLIC_API_POLICY_SOURCE", "ui");
+            std::env::set_var("PROJECT_MANAGEMENT_SOURCE", "yaml");
+            std::env::set_var("TEAM_MANAGEMENT_SOURCE", "yaml");
+        }
+        let enabled = management_from_env();
+        unsafe {
+            std::env::set_var("PUBLIC_API_POLICY_SOURCE", "env");
+        }
+        let invalid = management_from_env();
+        for (key, value) in keys.into_iter().zip(previous) {
+            unsafe {
+                match value {
+                    Some(value) => std::env::set_var(key, value),
+                    None => std::env::remove_var(key),
+                }
+            }
+        }
+
+        let defaults = defaults.unwrap();
+        assert!(!defaults.public_api.enabled);
+        assert_eq!(defaults.public_api.policy_source, ManagementSource::Ui);
+        let yaml = yaml.unwrap();
+        assert!(!yaml.public_api.enabled);
+        assert_eq!(yaml.public_api.policy_source, ManagementSource::Yaml);
+        assert_eq!(yaml.project_source, ManagementSource::Ui);
+        assert_eq!(yaml.team_source, ManagementSource::Ui);
+        let enabled = enabled.unwrap();
+        assert!(enabled.public_api.enabled);
+        assert_eq!(enabled.public_api.policy_source, ManagementSource::Ui);
+        assert_eq!(enabled.project_source, ManagementSource::Yaml);
+        assert_eq!(enabled.team_source, ManagementSource::Yaml);
+        assert!(
+            invalid
+                .unwrap_err()
+                .to_string()
+                .contains("PUBLIC_API_POLICY_SOURCE")
+        );
     }
 
     #[test]
