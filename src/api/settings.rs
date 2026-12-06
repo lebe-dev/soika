@@ -20,6 +20,7 @@ use crate::state::AppState;
 pub struct SettingsView {
     pub management: ManagementStatus,
     pub authentication: AuthenticationStatus,
+    pub mcp: McpStatus,
     /// Public self-registration toggle (persisted; mirrors `ALLOW_SIGNUP`).
     pub allow_signup: bool,
     /// Organization display name.
@@ -39,6 +40,14 @@ pub struct ManagementStatus {
     pub report: crate::domain::config_file::SyncReport,
     pub oauth_enabled: bool,
 }
+/// Read-only availability of the MCP endpoint.
+#[derive(Debug, Serialize)]
+pub struct McpStatus {
+    pub available: bool,
+    pub configured_enabled: bool,
+    pub public_api_enabled: bool,
+}
+
 /// Read-only authentication policy; deliberately excludes credentials and secrets.
 #[derive(Debug, Serialize)]
 pub struct AuthenticationStatus {
@@ -187,6 +196,11 @@ fn smtp_status(state: &AppState) -> SmtpStatus {
 fn to_view(settings: ServiceSettings, state: &AppState, default_team_ids: Vec<Id>) -> SettingsView {
     SettingsView {
         authentication: authentication_status(state, settings.allow_signup),
+        mcp: McpStatus {
+            available: state.config.mcp_available(),
+            configured_enabled: state.config.management.mcp_enabled,
+            public_api_enabled: state.config.management.public_api.enabled,
+        },
         management: ManagementStatus {
             settings: state.config.management.clone(),
             report: (*state.sync_report).clone(),
@@ -524,6 +538,11 @@ mod tests {
                 invites_enabled: false,
                 admin_setup_enabled: true,
                 login_protection_enabled: true,
+            },
+            mcp: McpStatus {
+                available: false,
+                configured_enabled: false,
+                public_api_enabled: false,
             },
             management: ManagementStatus {
                 settings: Default::default(),
