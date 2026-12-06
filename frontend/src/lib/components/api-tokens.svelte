@@ -3,6 +3,7 @@
   import { errorMessage } from '$lib/api/client';
   import {
     publicApiTokens,
+    type IssuancePolicy,
     type PublicApiScope,
     type PublicApiToken,
     type PublicApiTokenLifetime,
@@ -11,6 +12,7 @@
   } from '$lib/api/public-api';
   import { formatDateTime } from '$lib/format';
   import { locale, t } from '$lib/i18n';
+  import ApiTokenPolicy from '$lib/components/api-token-policy.svelte';
   import CopyField from '$lib/components/copy-field.svelte';
   import { Badge } from '$lib/components/ui/badge';
   import { Button } from '$lib/components/ui/button';
@@ -18,7 +20,15 @@
   import { Input } from '$lib/components/ui/input';
   import { NativeSelect } from '$lib/components/ui/native-select';
 
-  let { scope, admin }: { scope: PublicApiScope; admin: boolean } = $props();
+  let {
+    scope,
+    admin,
+    onSettingsChange
+  }: {
+    scope: PublicApiScope;
+    admin: boolean;
+    onSettingsChange?: (settings: PublicApiTokenSettings | null) => void;
+  } = $props();
   const fieldId = $props.id();
   const controller = new AbortController();
   const signal = controller.signal;
@@ -49,12 +59,7 @@
     view.kind === 'ready' &&
       (view.settings.can_issue_read_only || view.settings.can_issue_read_write)
   );
-  const allowedMode = $derived(
-    view.kind === 'ready' &&
-      (selectedMode === 'read_only'
-        ? view.settings.can_issue_read_only
-        : view.settings.can_issue_read_write)
-  );
+  const allowedMode = $derived(view.kind === 'ready' && mayIssue(view.settings, selectedMode));
   const visible = $derived(
     admin || (view.kind === 'ready' && (canIssue || view.tokens.length > 0))
   );
@@ -78,8 +83,42 @@
 
   onMount(() => {
     void load();
-    return () => controller.abort();
+    return () => {
+      controller.abort();
+      onSettingsChange?.(null);
+    };
   });
+
+  $effect(() => {
+    onSettingsChange?.(view.kind === 'ready' && visible ? view.settings : null);
+  });
+
+  function mayIssue(settings: PublicApiTokenSettings, mode: PublicApiTokenMode) {
+    return mode === 'read_only' ? settings.can_issue_read_only : settings.can_issue_read_write;
+  }
+
+  async function savePolicy(policy: IssuancePolicy) {
+    if (view.kind !== 'ready' || busy || secret || !view.settings.can_edit_policy) return null;
+    const current = view;
+    busy = true;
+    actionError = '';
+    try {
+      const settings = await publicApiTokens.setPolicy(scope, policy, signal);
+      if (signal.aborted) return null;
+      current.settings = settings;
+      if (!mayIssue(settings, selectedMode)) {
+        selectedMode = settings.can_issue_read_only ? 'read_only' : 'read_write';
+      }
+      try {
+        current.tokens = settings.enabled ? await publicApiTokens.list(scope, signal) : [];
+      } catch (err) {
+        if (!signal.aborted) actionError = errorMessage(err, $t('api_tokens_load_failed'));
+      }
+      return signal.aborted ? null : settings;
+    } finally {
+      busy = false;
+    }
+  }
 
   function canSubmit() {
     const length = Array.from(name.trim()).length;
@@ -110,7 +149,13 @@
   }
 
   async function rotate(token: PublicApiToken) {
-    if (view.kind !== 'ready' || actionsDisabled || !token.can_rotate) return;
+    if (
+      view.kind !== 'ready' ||
+      actionsDisabled ||
+      !token.can_rotate ||
+      !mayIssue(view.settings, token.mode)
+    )
+      return;
     if (!confirm($t('api_token_rotate_confirm', { values: { name: token.name } }))) return;
     const current = view;
     busy = true;
@@ -181,7 +226,7 @@
 
         {#if canIssue || (managed && admin)}
           <form
-            class="grid gap-3 sm:grid-cols-2 [&_:disabled]:pointer-events-auto"
+            class="grid gap-3 sm:grid-cols-2"
             data-managed-readonly={managed || undefined}
             onsubmit={issue}
           >
@@ -280,14 +325,13 @@
                   </p>
                 </div>
                 {#if !token.revoked_at}
-                  <div
-                    class="flex gap-2 [&_:disabled]:pointer-events-auto"
-                    data-managed-readonly={managed || undefined}
-                  >
+                  <div class="flex gap-2" data-managed-readonly={managed || undefined}>
                     <Button
                       variant="outline"
                       size="sm"
-                      disabled={actionsDisabled || !token.can_rotate}
+                      disabled={actionsDisabled ||
+                        !token.can_rotate ||
+                        !mayIssue(view.settings, token.mode)}
                       onclick={() => rotate(token)}
                     >
                       {$t('api_token_rotate')}
@@ -308,6 +352,13 @@
         {:else if view.settings.enabled}
           <p class="text-muted-foreground text-sm">{$t('api_tokens_empty')}</p>
         {/if}
+        <ApiTokenPolicy
+          settings={view.settings}
+          instance={scope.kind === 'instance'}
+          {admin}
+          disabled={busy || Boolean(secret)}
+          onsave={savePolicy}
+        />
       {/if}
     </Card.Content>
   </Card.Root>

@@ -31,6 +31,42 @@
   --ring: oklch(0.61 0.17 252);
 }
 
+/* Buttons suppress pointer events while disabled. Keep configuration-owned
+   controls hoverable so they can highlight the page notice. */
+.managed-config-area :is([data-managed-readonly], [data-managed-readonly] *):disabled {
+  pointer-events: auto;
+}
+
+.managed-config-area:has(
+    :is([data-managed-readonly], [data-managed-readonly] *):disabled:hover,
+    [data-managed-readonly] label:hover
+  )
+  [data-managed-config-banner],
+.admin-tabs:has([data-slot='badge']:is([data-variant='disabled'], [data-variant='enabled']):hover)
+  [data-managed-config-banner] {
+  border-color: var(--primary);
+
+  @media (prefers-reduced-motion: no-preference) {
+    animation: managed-config-border 2s ease-in-out infinite;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .managed-config-area [data-managed-config-banner] {
+    transition: border-color 250ms ease;
+  }
+}
+
+@keyframes managed-config-border {
+  0%,
+  100% {
+    border-color: var(--primary);
+  }
+  50% {
+    border-color: color-mix(in oklab, var(--primary) 55%, var(--border));
+  }
+}
+
 .dark {
   /* Near-neutral dark: surfaces step up in lightness, borders stay faint. */
   --background: #0d0f13;

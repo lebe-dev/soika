@@ -94,17 +94,19 @@ async function render(
   {
     permissions = settings,
     tokens = [],
-    admin = true
+    admin = true,
+    onSettingsChange
   }: {
     permissions?: PublicApiTokenSettings;
     tokens?: PublicApiToken[];
     admin?: boolean;
+    onSettingsChange?: (settings: PublicApiTokenSettings | null) => void;
   } = {}
 ) {
   request.mockImplementationOnce(async () => Response.json(permissions));
   if (permissions.enabled) request.mockImplementationOnce(async () => Response.json(tokens));
   flushSync(() => {
-    component = mount(ApiTokens, { target, props: { scope, admin } });
+    component = mount(ApiTokens, { target, props: { scope, admin, onSettingsChange } });
   });
   await vi.waitFor(() => {
     expect(target.querySelector('#api-tokens')).not.toBeNull();
@@ -208,7 +210,7 @@ it('hides issuance for a Contributor without permission and keeps their revocati
       tokens: [{ ...token, can_rotate: false }]
     }
   );
-  expect(target.querySelector('form')).toBeNull();
+  expect(target.querySelector('form:not([data-token-policy])')).toBeNull();
   expect(button('Rotate').disabled).toBe(true);
   expect(button('Revoke').disabled).toBe(false);
 });
@@ -251,9 +253,97 @@ it('confirms rotation, clears the new secret on dismissal, then revokes the toke
 });
 
 it('leaves the issue controls disabled and skips token lifecycle requests when unavailable', async () => {
-  await render({ kind: 'instance' }, { permissions: { ...settings, enabled: false } });
+  const onSettingsChange = vi.fn();
+  await render(
+    { kind: 'instance' },
+    { permissions: { ...settings, enabled: false }, onSettingsChange }
+  );
   expect(target.textContent).toContain('API Tokens');
   expect(button('Issue token').disabled).toBe(true);
-  expect(target.querySelector<HTMLInputElement>('input[name="token_name"]')?.disabled).toBe(true);
+  const lifecycle = [
+    target.querySelector<HTMLInputElement>('input[name="token_name"]'),
+    target.querySelector<HTMLSelectElement>('select[name="token_mode"]'),
+    target.querySelector<HTMLSelectElement>('select[name="token_lifetime"]'),
+    button('Issue token')
+  ];
+  for (const control of lifecycle) {
+    expect(control?.disabled).toBe(true);
+    expect(control?.closest('[data-managed-readonly]')).toBeTruthy();
+  }
+  const policy = target.querySelector<HTMLSelectElement>('select[name="admin_read_only"]');
+  expect(policy?.disabled).toBe(false);
+  expect(policy?.closest('[data-managed-readonly]')).toBeNull();
+  expect(onSettingsChange).toHaveBeenCalledWith(expect.objectContaining({ enabled: false }));
   expect(request).toHaveBeenCalledTimes(1);
+});
+
+it('shows effective YAML policy and marks only the policy controls as configuration-managed', async () => {
+  await render(
+    { kind: 'team', id: 'team-id' },
+    { permissions: { ...settings, policy_source: 'yaml', can_edit_policy: false } }
+  );
+  const policy = target.querySelector('form[data-token-policy]');
+  expect(policy?.textContent).toContain('Effective policy');
+  expect(policy?.textContent).toContain('Allowed');
+  expect(policy?.textContent).toContain('Blocked');
+  expect(policy?.querySelectorAll('select:disabled')).toHaveLength(3);
+  expect(policy?.closest('[data-managed-readonly]')).toBeTruthy();
+  expect(button('Save policy').disabled).toBe(true);
+  expect(button('Save policy').closest('[data-managed-readonly]')).toBeTruthy();
+
+  input('token_name', 'Reporter');
+  expect(button('Issue token').disabled).toBe(false);
+  expect(button('Issue token').closest('[data-managed-readonly]')).toBeNull();
+});
+
+it('shows inherited restrictions, saves allowed local changes, and refreshes token permissions', async () => {
+  const permissions = {
+    ...settings,
+    can_issue_read_write: false,
+    effective_policy: { ...settings.effective_policy, admin_read_write: false },
+    inherited_restrictions: { ...settings.inherited_restrictions, admin_read_write: true }
+  };
+  const projectToken = {
+    ...token,
+    scope: 'project',
+    scope_id: 'project-id'
+  } satisfies PublicApiToken;
+  await render({ kind: 'project', slug: 'project-slug' }, { permissions, tokens: [projectToken] });
+  const inherited = target.querySelector<HTMLSelectElement>('select[name="admin_read_write"]');
+  expect(inherited?.disabled).toBe(true);
+  expect(inherited?.closest('[data-managed-readonly]')).toBeNull();
+  expect(inherited?.getAttribute('aria-describedby')).toBeTruthy();
+  expect(target.textContent).toContain('Blocked by a broader policy');
+  expect(button('Save policy').disabled).toBe(true);
+  expect(button('Save policy').closest('[data-managed-readonly]')).toBeNull();
+
+  request.mockImplementationOnce(async () =>
+    Response.json({
+      ...permissions,
+      can_issue_read_only: false,
+      local_policy: { ...permissions.local_policy, admin_read_only: false },
+      effective_policy: { ...permissions.effective_policy, admin_read_only: false }
+    })
+  );
+  request.mockImplementationOnce(async () =>
+    Response.json([{ ...projectToken, can_rotate: false }])
+  );
+  select('admin_read_only', 'false');
+  button('Save policy').click();
+  await vi.waitFor(() => expect(target.textContent).toContain('Issuance policy saved.'));
+  expect(request).toHaveBeenNthCalledWith(
+    3,
+    '/api/public-api/settings/project?scope_id=project-slug',
+    expect.objectContaining({
+      method: 'PUT',
+      body: JSON.stringify({
+        admin_read_only: false,
+        admin_read_write: null,
+        contributor_read_only: null
+      })
+    })
+  );
+  expect(button('Rotate').disabled).toBe(true);
+  expect(button('Revoke').disabled).toBe(false);
+  expect(button('Rotate').closest('[data-managed-readonly]')).toBeNull();
 });

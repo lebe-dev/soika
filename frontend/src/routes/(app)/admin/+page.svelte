@@ -4,6 +4,7 @@
   import { version } from '$app/env';
   import { invalidateAll } from '$app/navigation';
   import { api, errorMessage, type InstanceRole, type UpdateSettingsRequest } from '$lib/api';
+  import type { PublicApiTokenSettings } from '$lib/api/public-api';
   import { reportUnexpected } from '$lib/report';
   import { formatDate } from '$lib/format';
   import { authStore } from '$lib/stores/auth.svelte';
@@ -45,6 +46,7 @@
     const routeTab = page.url.pathname.split('/')[2];
     return routeTab === 'auth' ? 'authentication' : (routeTab ?? 'settings');
   });
+  let apiTokenSettings = $state<PublicApiTokenSettings | null>(null);
 
   // Whether the current user is the instance Owner. Only an Owner may grant or
   // revoke the Owner role (the backend enforces this; the UI mirrors it).
@@ -234,7 +236,7 @@
     {/snippet}
   </PageHeader>
 
-  <div class="admin-tabs">
+  <div class="admin-tabs managed-config-area">
     <Tabs.Root value={activeTab} class="gap-6">
       <Tabs.List>
         <Tabs.Trigger value="settings"><a href="/admin">{$t('service_settings')}</a></Tabs.Trigger>
@@ -257,6 +259,8 @@
         teamSource={data.settings.management?.settings.team_source}
         serviceSource={data.settings.management?.settings.service_source}
         notificationSource={data.notifications?.source}
+        publicApiEnabled={activeTab === 'settings' ? apiTokenSettings?.enabled : undefined}
+        apiPolicySource={activeTab === 'settings' ? apiTokenSettings?.policy_source : undefined}
         deployUrl={data.settings.deploy_url}
       />
 
@@ -447,7 +451,11 @@
           </Button>
           <Button variant="ghost" onclick={reset} disabled={!dirty || saving}>{$t('reset')}</Button>
         </div>
-        <ApiTokens scope={{ kind: 'instance' }} admin />
+        <ApiTokens
+          scope={{ kind: 'instance' }}
+          admin
+          onSettingsChange={(settings) => (apiTokenSettings = settings)}
+        />
       </Tabs.Content>
 
       <!-- Users overview: same roster layout as team members. -->
@@ -610,44 +618,3 @@
     </a>
   </div>
 </div>
-
-<style>
-  .admin-tabs :global([data-managed-config-banner]) {
-    transition: border-color 250ms ease;
-  }
-
-  /* Disabled buttons normally suppress pointer hit testing. Keep managed controls
-     hoverable so their configuration notice can explain the disabled state. */
-  .admin-tabs :global([data-managed-readonly]:disabled),
-  .admin-tabs :global([data-managed-readonly] :disabled) {
-    pointer-events: auto;
-  }
-
-  .admin-tabs:has(:global([data-managed-readonly]:disabled:hover)),
-  .admin-tabs:has(:global([data-managed-readonly] :disabled:hover)),
-  .admin-tabs:has(:global([data-managed-readonly] label:hover)),
-  .admin-tabs:has(:global([data-slot='badge'][data-variant='disabled']:hover)),
-  .admin-tabs:has(:global([data-slot='badge'][data-variant='enabled']:hover)) {
-    & :global([data-managed-config-banner]) {
-      border-color: var(--primary);
-      animation: managed-border 2s ease-in-out infinite;
-    }
-  }
-
-  @keyframes managed-border {
-    0%,
-    100% {
-      border-color: var(--primary);
-    }
-    50% {
-      border-color: color-mix(in oklab, var(--primary) 35%, #b36cff);
-    }
-  }
-
-  @media (prefers-reduced-motion: reduce) {
-    .admin-tabs :global([data-managed-config-banner]) {
-      transition: none;
-      animation: none !important;
-    }
-  }
-</style>

@@ -66,6 +66,12 @@ export const publicApiTokens = {
       query: scopeQuery(scope),
       signal
     }),
+  setPolicy: (scope: PublicApiScope, body: IssuancePolicy, signal: AbortSignal) =>
+    http.put<PublicApiTokenSettings>(`/public-api/settings/${scope.kind}`, {
+      body,
+      query: scopeQuery(scope),
+      signal
+    }),
   list: (scope: PublicApiScope, signal: AbortSignal) =>
     http.get<PublicApiToken[]>(`/public-api/tokens/${scope.kind}`, {
       query: scopeQuery(scope),
