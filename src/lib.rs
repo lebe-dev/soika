@@ -19,6 +19,7 @@ pub mod ingest;
 pub mod mail;
 pub mod notify;
 pub mod ports;
+pub mod public_api_policy;
 pub mod public_api_tokens;
 pub mod router;
 pub mod scheduler;
@@ -102,6 +103,8 @@ pub fn build_state(pool: impl Into<DbPool>, config: Config) -> Result<AppState> 
         public_api_tokens: public_api_tokens::PublicApiTokens::new(repos.public_api_tokens),
         notifications: repos.notifications,
         settings: repos.settings,
+        issuance_policies: repos.issuance_policies,
+        yaml_issuance_policies: None,
         alertmanager: Arc::new(alertmanager::Alertmanager::new(Arc::new(
             alertmanager_client,
         ))),
@@ -136,6 +139,7 @@ struct Repositories {
     public_api_tokens: Arc<dyn ports::ApiTokenRepository>,
     notifications: Arc<dyn ports::NotificationRepository>,
     settings: Arc<dyn ports::SettingsRepository>,
+    issuance_policies: Arc<dyn ports::IssuancePolicyRepository>,
 }
 
 /// The SQLite adapters. The write policy is only wired into the repositories on
@@ -177,6 +181,9 @@ fn sqlite_repositories(
         notifications: Arc::new(adapters::sqlite::SqliteNotificationRepository::new(
             pool.clone(),
         )),
+        issuance_policies: Arc::new(adapters::issuance_policy::SqlIssuancePolicyRepository::new(
+            pool.clone(),
+        )),
         settings: Arc::new(SqliteSettingsRepository::new(pool)),
     }
 }
@@ -214,6 +221,9 @@ fn postgres_repositories(
         passkeys: Arc::new(PgPasskeyRepository::new(pool.clone())),
         public_api_tokens: Arc::new(PgApiTokenRepository::new(pool.clone())),
         notifications: Arc::new(adapters::postgres::PgNotificationRepository::new(
+            pool.clone(),
+        )),
+        issuance_policies: Arc::new(adapters::issuance_policy::SqlIssuancePolicyRepository::new(
             pool.clone(),
         )),
         settings: Arc::new(PgSettingsRepository::new(pool)),

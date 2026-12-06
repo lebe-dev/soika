@@ -40,6 +40,8 @@ pub struct AppState {
     pub public_api_tokens: crate::public_api_tokens::PublicApiTokens,
     pub notifications: Arc<dyn crate::ports::NotificationRepository>,
     pub settings: Arc<dyn SettingsRepository>,
+    pub issuance_policies: Arc<dyn crate::ports::IssuancePolicyRepository>,
+    pub(crate) yaml_issuance_policies: Option<Arc<crate::public_api_policy::ResolvedYamlPolicy>>,
     pub alertmanager: Arc<crate::alertmanager::Alertmanager>,
     /// Shared HTTP client for project webhooks. Built once so every delivery
     /// reuses its TLS configuration and connection pool.

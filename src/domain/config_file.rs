@@ -478,6 +478,30 @@ pub fn validate_plan(
     if let Err(error) = validate_references(file, teams) {
         errors.push(error.to_string());
     }
+    if let Some(policy) = &file.public_api {
+        for name in policy.teams.keys() {
+            let in_file = file.teams.iter().flatten().any(|team| &team.name == name);
+            let retained = (file.teams.is_none()
+                || settings.team_orphan_policy != OrphanPolicy::Delete)
+                && teams.contains(name);
+            if !in_file && !retained {
+                errors.push(format!("unknown public_api team {name:?}"));
+            }
+        }
+        for slug in policy.projects.keys() {
+            let in_file = file
+                .projects
+                .iter()
+                .flatten()
+                .any(|project| &project.slug == slug);
+            let retained = (file.projects.is_none()
+                || settings.project_orphan_policy != OrphanPolicy::Delete)
+                && projects.iter().any(|(current, _)| current == slug);
+            if !in_file && !retained {
+                errors.push(format!("unknown public_api project {slug:?}"));
+            }
+        }
+    }
     if let Some(desired_teams) = &file.teams
         && settings.team_orphan_policy == OrphanPolicy::Delete
     {

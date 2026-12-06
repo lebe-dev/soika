@@ -397,6 +397,141 @@ async fn startup_loads_public_api_yaml_with_ui_managed_teams_and_projects() {
 }
 
 #[tokio::test]
+async fn public_api_yaml_resolves_resources_created_in_the_same_sync() {
+    use soika::public_api_policy::{issuance_settings, set_issuance_policy};
+
+    let file = ConfigFixture::new(
+        r#"version: 1
+teams: [{name: Platform, members: []}]
+projects: [{slug: api, name: API, team: Platform}]
+public_api:
+  teams: {Platform: {admin_read_write: false}}
+  projects: {api: {admin_read_only: false}}
+"#,
+    );
+    let mut state = test_db().await;
+    let persisted = insert_user(&state, "manager@example.com").await;
+    let manager = state
+        .users
+        .set_instance_role(persisted, InstanceRole::Manager)
+        .await
+        .unwrap();
+    let mut settings = settings();
+    settings.public_api.policy_source = ManagementSource::Yaml;
+    file.configure(&mut state, settings);
+    let state = soika::config_sync::synchronize(state).await.unwrap();
+    let project = state.projects.find_by_slug("api").await.unwrap().unwrap();
+    let scope = TokenScope::Project(project.id);
+    let settings = issuance_settings(&state, &manager, scope).await.unwrap();
+    assert_eq!(settings.policy_source, ManagementSource::Yaml);
+    assert!(!settings.can_edit_policy);
+    assert!(!settings.can_issue_read_only);
+    assert!(!settings.can_issue_read_write);
+    assert_eq!(settings.local_policy.admin_read_only, Some(false));
+    assert!(settings.inherited_restrictions.admin_read_write);
+    assert!(matches!(
+        set_issuance_policy(&state, &manager, scope, IssuancePolicy::default()).await,
+        Err(Error::Forbidden(_)),
+    ));
+}
+
+#[tokio::test]
+async fn public_api_yaml_uses_stable_team_ids_until_the_next_sync() {
+    use soika::public_api_policy::issuance_settings;
+
+    let file = ConfigFixture::new(
+        "version: 1\npublic_api:\n  teams: {Platform: {admin_read_write: false}}\n",
+    );
+    let mut state = test_db().await;
+    let team = insert_team(&state, "Platform").await;
+    let user = insert_user(&state, "manager@example.com").await;
+    let manager = state
+        .users
+        .set_instance_role(user, InstanceRole::Manager)
+        .await
+        .unwrap();
+    let mut settings = ManagementSettings::default();
+    settings.public_api.policy_source = ManagementSource::Yaml;
+    file.configure(&mut state, settings);
+    let state = soika::config_sync::synchronize(state).await.unwrap();
+    state.teams.rename(team, "Renamed".into()).await.unwrap();
+    let recreated = insert_team(&state, "Platform").await;
+    assert!(
+        !issuance_settings(&state, &manager, TokenScope::Team(team))
+            .await
+            .unwrap()
+            .can_issue_read_write
+    );
+    assert!(
+        issuance_settings(&state, &manager, TokenScope::Team(recreated))
+            .await
+            .unwrap()
+            .can_issue_read_write
+    );
+}
+
+#[tokio::test]
+async fn public_api_yaml_does_not_replace_persisted_ui_policy() {
+    use soika::public_api_policy::{issuance_settings, set_issuance_policy};
+
+    let mut state = test_db().await;
+    let user = insert_user(&state, "manager@example.com").await;
+    let manager = state
+        .users
+        .set_instance_role(user, InstanceRole::Manager)
+        .await
+        .unwrap();
+    let scope = TokenScope::Instance;
+    let ui_policy = IssuancePolicy {
+        admin_read_write: Some(false),
+        ..Default::default()
+    };
+    set_issuance_policy(&state, &manager, scope, ui_policy)
+        .await
+        .unwrap();
+
+    let file =
+        ConfigFixture::new("version: 1\npublic_api:\n  instance: {admin_read_only: false}\n");
+    let mut yaml_settings = ManagementSettings::default();
+    yaml_settings.public_api.policy_source = ManagementSource::Yaml;
+    file.configure(&mut state, yaml_settings);
+    let mut state = soika::config_sync::synchronize(state).await.unwrap();
+    let yaml = issuance_settings(&state, &manager, scope).await.unwrap();
+    assert!(!yaml.can_issue_read_only);
+    assert!(yaml.can_issue_read_write);
+
+    file.configure(&mut state, ManagementSettings::default());
+    let state = soika::config_sync::synchronize(state).await.unwrap();
+    let ui = issuance_settings(&state, &manager, scope).await.unwrap();
+    assert_eq!(ui.local_policy, ui_policy);
+    assert!(ui.can_issue_read_only);
+    assert!(!ui.can_issue_read_write);
+}
+
+#[tokio::test]
+async fn public_api_yaml_rejects_references_to_resources_the_sync_would_delete() {
+    let file = ConfigFixture::new(
+        "version: 1\nprojects: []\npublic_api:\n  projects: {api: {admin_read_only: false}}\n",
+    );
+    let mut state = test_db().await;
+    let team = insert_team(&state, "Platform").await;
+    let project = insert_project(&state, team, "api", "dsn").await;
+    let mut settings = ManagementSettings {
+        project_source: ManagementSource::Yaml,
+        project_orphan_policy: OrphanPolicy::Delete,
+        ..Default::default()
+    };
+    settings.public_api.policy_source = ManagementSource::Yaml;
+    file.configure(&mut state, settings);
+    let error = soika::config_sync::synchronize(state.clone())
+        .await
+        .err()
+        .unwrap();
+    assert!(matches!(error, Error::Validation(_)));
+    assert!(state.projects.find_by_id(project).await.unwrap().is_some());
+}
+
+#[tokio::test]
 async fn startup_rejects_invalid_or_unexpandable_yaml_and_unsupported_groups() {
     for text in [
         "version: [",

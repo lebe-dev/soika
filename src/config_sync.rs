@@ -191,6 +191,13 @@ pub async fn synchronize(mut state: AppState) -> Result<AppState> {
         .config_sync
         .apply(&desired, settings, state.config.default_events_retention)
         .await?;
+    state.yaml_issuance_policies = if let Some(policy) = desired.public_api {
+        let resolved =
+            crate::public_api_policy::ResolvedYamlPolicy::resolve(&state, policy).await?;
+        Some(Arc::new(resolved))
+    } else {
+        None
+    };
     if settings.service_source == ManagementSource::Env {
         state
             .settings
