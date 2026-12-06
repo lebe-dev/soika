@@ -47,7 +47,7 @@ pub(super) struct Operation {
     pub(super) method: &'static str,
     pub(super) path: &'static str,
     pub(super) description: &'static str,
-    pub(super) conditions: &'static [&'static str],
+    conditions: &'static [Condition],
     minimum_scope: Scope,
 }
 
@@ -61,17 +61,45 @@ impl Operation {
         scope >= self.minimum_scope
             && (matches!(self.id, OperationId::Read(_)) || principal.mode == TokenMode::ReadWrite)
     }
+
+    pub(super) fn conditions(&self, scope: TokenScope) -> impl Iterator<Item = &'static str> {
+        self.conditions
+            .iter()
+            .filter_map(move |condition| condition.description(scope))
+    }
 }
 
-const CURRENT_PROJECT: &str =
-    "Project tokens cover their project. Team tokens cover projects the team currently owns.";
-const CURRENT_TEAM: &str = "Team tokens cover their team.";
-const ISSUE_PARENT: &str = "The issue must belong to the requested project.";
-const EVENT_PARENT: &str = "The event must belong to the requested project and issue.";
-const ENABLED_PROJECT: &str = "The project must be enabled.";
-const UI_PROJECTS: &str = "Project management must use the UI.";
-const UI_TEAMS: &str = "Team management must use the UI.";
-const CONTRIBUTORS: &str = "Instance administrators and team Admin memberships are protected.";
+#[derive(Clone, Copy)]
+enum Condition {
+    CurrentProject,
+    CurrentTeam,
+    Required(&'static str),
+}
+
+impl Condition {
+    fn description(self, scope: TokenScope) -> Option<&'static str> {
+        match (self, scope) {
+            (Self::CurrentProject, TokenScope::Project(_)) => Some("The token covers its project."),
+            (Self::CurrentProject, TokenScope::Team(_)) => {
+                Some("The token covers projects that its team currently owns.")
+            }
+            (Self::CurrentTeam, TokenScope::Team(_)) => Some("The token covers its team."),
+            (Self::Required(description), _) => Some(description),
+            _ => None,
+        }
+    }
+}
+
+use Condition::{CurrentProject, CurrentTeam, Required};
+
+const ISSUE_PARENT: Condition = Required("The issue must belong to the requested project.");
+const EVENT_PARENT: Condition =
+    Required("The event must belong to the requested project and issue.");
+const ENABLED_PROJECT: Condition = Required("The project must be enabled.");
+const UI_PROJECTS: Condition = Required("Project management must use the UI.");
+const UI_TEAMS: Condition = Required("Team management must use the UI.");
+const CONTRIBUTORS: Condition =
+    Required("Instance administrators and team Admin memberships are protected.");
 
 pub(super) const OPERATIONS: &[Operation] = &[
     Operation {
@@ -80,7 +108,7 @@ pub(super) const OPERATIONS: &[Operation] = &[
         method: "GET",
         path: "/projects",
         description: "List projects in the token's scope.",
-        conditions: &[CURRENT_PROJECT],
+        conditions: &[CurrentProject],
         minimum_scope: Scope::Project,
     },
     Operation {
@@ -89,7 +117,7 @@ pub(super) const OPERATIONS: &[Operation] = &[
         method: "GET",
         path: "/projects/{project_id}",
         description: "Get a project by ID.",
-        conditions: &[CURRENT_PROJECT],
+        conditions: &[CurrentProject],
         minimum_scope: Scope::Project,
     },
     Operation {
@@ -98,7 +126,7 @@ pub(super) const OPERATIONS: &[Operation] = &[
         method: "GET",
         path: "/projects/{project_id}/issues",
         description: "List issues in a project with optional filters and sorting.",
-        conditions: &[CURRENT_PROJECT],
+        conditions: &[CurrentProject],
         minimum_scope: Scope::Project,
     },
     Operation {
@@ -107,7 +135,7 @@ pub(super) const OPERATIONS: &[Operation] = &[
         method: "GET",
         path: "/projects/{project_id}/issues/{issue_id}",
         description: "Get an issue by project and issue ID.",
-        conditions: &[CURRENT_PROJECT, ISSUE_PARENT],
+        conditions: &[CurrentProject, ISSUE_PARENT],
         minimum_scope: Scope::Project,
     },
     Operation {
@@ -116,7 +144,7 @@ pub(super) const OPERATIONS: &[Operation] = &[
         method: "GET",
         path: "/projects/{project_id}/issues/{issue_id}/events",
         description: "List event summaries for an issue.",
-        conditions: &[CURRENT_PROJECT, ISSUE_PARENT],
+        conditions: &[CurrentProject, ISSUE_PARENT],
         minimum_scope: Scope::Project,
     },
     Operation {
@@ -125,7 +153,7 @@ pub(super) const OPERATIONS: &[Operation] = &[
         method: "GET",
         path: "/projects/{project_id}/issues/{issue_id}/events/{event_id}",
         description: "Get an event and its payload by resource ID.",
-        conditions: &[CURRENT_PROJECT, ISSUE_PARENT, EVENT_PARENT],
+        conditions: &[CurrentProject, ISSUE_PARENT, EVENT_PARENT],
         minimum_scope: Scope::Project,
     },
     Operation {
@@ -134,7 +162,7 @@ pub(super) const OPERATIONS: &[Operation] = &[
         method: "GET",
         path: "/teams",
         description: "List teams in the token's scope.",
-        conditions: &[CURRENT_TEAM],
+        conditions: &[CurrentTeam],
         minimum_scope: Scope::Team,
     },
     Operation {
@@ -143,7 +171,7 @@ pub(super) const OPERATIONS: &[Operation] = &[
         method: "GET",
         path: "/teams/{team_id}",
         description: "Get a team by ID.",
-        conditions: &[CURRENT_TEAM],
+        conditions: &[CurrentTeam],
         minimum_scope: Scope::Team,
     },
     Operation {
@@ -152,7 +180,7 @@ pub(super) const OPERATIONS: &[Operation] = &[
         method: "GET",
         path: "/teams/{team_id}/members",
         description: "List the members of a team.",
-        conditions: &[CURRENT_TEAM],
+        conditions: &[CurrentTeam],
         minimum_scope: Scope::Team,
     },
     Operation {
@@ -161,7 +189,7 @@ pub(super) const OPERATIONS: &[Operation] = &[
         method: "GET",
         path: "/teams/{team_id}/projects",
         description: "List projects currently owned by a team.",
-        conditions: &[CURRENT_TEAM],
+        conditions: &[CurrentTeam],
         minimum_scope: Scope::Team,
     },
     Operation {
@@ -179,7 +207,7 @@ pub(super) const OPERATIONS: &[Operation] = &[
         method: "PATCH",
         path: "/projects/{project_id}",
         description: "Rename a project.",
-        conditions: &[CURRENT_PROJECT, UI_PROJECTS, ENABLED_PROJECT],
+        conditions: &[CurrentProject, UI_PROJECTS, ENABLED_PROJECT],
         minimum_scope: Scope::Project,
     },
     Operation {
@@ -188,7 +216,7 @@ pub(super) const OPERATIONS: &[Operation] = &[
         method: "POST",
         path: "/projects/{project_id}/issues/{issue_id}/resolve",
         description: "Resolve an issue and clear any mute.",
-        conditions: &[CURRENT_PROJECT, ISSUE_PARENT, ENABLED_PROJECT],
+        conditions: &[CurrentProject, ISSUE_PARENT, ENABLED_PROJECT],
         minimum_scope: Scope::Project,
     },
     Operation {
@@ -197,7 +225,7 @@ pub(super) const OPERATIONS: &[Operation] = &[
         method: "POST",
         path: "/projects/{project_id}/issues/{issue_id}/unresolve",
         description: "Set an issue to unresolved and clear any mute.",
-        conditions: &[CURRENT_PROJECT, ISSUE_PARENT, ENABLED_PROJECT],
+        conditions: &[CurrentProject, ISSUE_PARENT, ENABLED_PROJECT],
         minimum_scope: Scope::Project,
     },
     Operation {
@@ -206,7 +234,7 @@ pub(super) const OPERATIONS: &[Operation] = &[
         method: "POST",
         path: "/projects/{project_id}/issues/{issue_id}/mute",
         description: "Mute an issue indefinitely, for a duration, or until an event rate is reached.",
-        conditions: &[CURRENT_PROJECT, ISSUE_PARENT, ENABLED_PROJECT],
+        conditions: &[CurrentProject, ISSUE_PARENT, ENABLED_PROJECT],
         minimum_scope: Scope::Project,
     },
     Operation {
@@ -224,7 +252,7 @@ pub(super) const OPERATIONS: &[Operation] = &[
         method: "POST",
         path: "/teams/{team_id}/projects",
         description: "Create a project within a team.",
-        conditions: &[CURRENT_TEAM, UI_PROJECTS],
+        conditions: &[CurrentTeam, UI_PROJECTS],
         minimum_scope: Scope::Team,
     },
     Operation {
@@ -233,7 +261,7 @@ pub(super) const OPERATIONS: &[Operation] = &[
         method: "POST",
         path: "/teams/{team_id}/members",
         description: "Add an existing user to a team as a Contributor.",
-        conditions: &[CURRENT_TEAM, UI_TEAMS, CONTRIBUTORS],
+        conditions: &[CurrentTeam, UI_TEAMS, CONTRIBUTORS],
         minimum_scope: Scope::Team,
     },
     Operation {
@@ -242,7 +270,7 @@ pub(super) const OPERATIONS: &[Operation] = &[
         method: "DELETE",
         path: "/teams/{team_id}/members/{user_id}",
         description: "Remove a Contributor from a team.",
-        conditions: &[CURRENT_TEAM, UI_TEAMS, CONTRIBUTORS],
+        conditions: &[CurrentTeam, UI_TEAMS, CONTRIBUTORS],
         minimum_scope: Scope::Team,
     },
     Operation {
@@ -252,7 +280,13 @@ pub(super) const OPERATIONS: &[Operation] = &[
         path: "/users",
         description: "Create an ordinary instance Member.",
         conditions: &[
-            "The address must be eligible for provisioning and must not grant administrative privileges.",
+            Required(
+                "The address must not grant instance Owner or YAML-managed team Admin access.",
+            ),
+            Required(
+                "When SSO is configured, the email domain must be allowed and the password must be omitted.",
+            ),
+            Required("Without SSO, email login must be enabled and a password is required."),
         ],
         minimum_scope: Scope::Instance,
     },

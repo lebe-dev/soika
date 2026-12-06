@@ -1,26 +1,11 @@
 use super::*;
 
 async fn mcp_read(app: &Router, token: &str, name: &str, arguments: Value) -> Value {
-    let (status, _, value) = send(
+    let (status, _, value) = mcp_request(
         app,
-        Request::builder()
-            .method(Method::POST)
-            .uri("/api/mcp")
-            .header(header::HOST, "localhost")
-            .header(header::AUTHORIZATION, format!("Bearer {token}"))
-            .header(header::CONTENT_TYPE, "application/json")
-            .header(header::ACCEPT, "application/json, text/event-stream")
-            .header("MCP-Protocol-Version", "2025-11-25")
-            .body(Body::from(
-                json!({
-                    "jsonrpc": "2.0",
-                    "id": 1,
-                    "method": "tools/call",
-                    "params": { "name": name, "arguments": arguments },
-                })
-                .to_string(),
-            ))
-            .unwrap(),
+        Some(token),
+        "tools/call",
+        json!({"name": name, "arguments": arguments}),
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{value}");
