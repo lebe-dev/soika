@@ -10,6 +10,8 @@
 //! is isolated in [`row_to_project`].
 
 use super::Db;
+use super::write::retry_write;
+use crate::config::WritePolicy;
 use crate::domain::{Id, Project};
 use crate::error::{Error, Result};
 use crate::ports::{NewProject, ProjectRepository, ProjectUpdate};
@@ -209,6 +211,26 @@ impl ProjectRepository for SqliteProjectRepository {
             Some(r) => row_to_project(&r),
             None => Err(Error::not_found(format!("project {id}"))),
         }
+    }
+
+    async fn rename_active(&self, id: Id, owning_team: Option<Id>, name: &str) -> Result<Project> {
+        retry_write(&WritePolicy::default(), "rename active project", || async {
+            let mut tx = super::write::begin_write(&self.db).await?;
+            super::require_writable_project(&mut tx, id, owning_team).await?;
+            let sql = format!(
+                "UPDATE projects SET name = ?, updated_at = ? WHERE id = ? RETURNING {PROJECT_COLS}"
+            );
+            let row = sqlx::query(sqlx::AssertSqlSafe(&*sql))
+                .bind(name)
+                .bind(chrono::Utc::now().to_rfc3339())
+                .bind(id.to_string())
+                .fetch_one(&mut *tx)
+                .await?;
+            let project = row_to_project(&row)?;
+            tx.commit().await?;
+            Ok(project)
+        })
+        .await
     }
 
     async fn regenerate_dsn(&self, id: Id, new_dsn_public_key: String) -> Result<Project> {

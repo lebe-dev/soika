@@ -11,13 +11,34 @@
 //!     [`Error::Conflict`].
 
 use crate::adapters::short_id::generate_short_id;
-use crate::domain::Timestamp;
+use crate::domain::{Id, Timestamp};
 use crate::error::Error;
 use chrono::SubsecRound;
 use sqlx::PgPool;
 
 /// Shared handle held by each adapter struct.
 pub type Db = PgPool;
+
+/// Hold the project's availability and ownership stable for a write.
+pub(crate) async fn require_writable_project(
+    conn: &mut sqlx::PgConnection,
+    project_id: Id,
+    owning_team: Option<Id>,
+) -> Result<(), Error> {
+    let row: Option<bool> = sqlx::query_scalar(
+        "SELECT orphaned_at IS NOT NULL FROM projects
+         WHERE id = $1 AND ($2::uuid IS NULL OR team_id = $2) FOR NO KEY UPDATE",
+    )
+    .bind(project_id)
+    .bind(owning_team)
+    .fetch_optional(conn)
+    .await?;
+    match row {
+        Some(false) => Ok(()),
+        Some(true) => Err(Error::Forbidden("disabled projects are read-only".into())),
+        None => Err(Error::not_found("project")),
+    }
+}
 
 /// Truncate a timestamp to the microsecond precision of `TIMESTAMPTZ`.
 pub(crate) fn ts(ts: Timestamp) -> Timestamp {

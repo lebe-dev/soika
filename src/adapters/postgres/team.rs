@@ -344,6 +344,35 @@ impl TeamRepository for PgTeamRepository {
         .await
     }
 
+    async fn set_contributor(&self, team_id: Id, user_id: Id, present: bool) -> Result<()> {
+        retry_write(&WritePolicy::default(), "set Contributor membership", || async {
+            let mut tx = self.db.begin().await?;
+            // Use the same lock order as instance role changes.
+            sqlx::query("LOCK TABLE users, team_members IN SHARE ROW EXCLUSIVE MODE").execute(&mut *tx).await?;
+            let instance_role: Option<String> = sqlx::query_scalar("SELECT instance_role FROM users WHERE id = $1")
+                .bind(user_id).fetch_optional(&mut *tx).await?;
+            match instance_role.as_deref() {
+                Some("member") => {}
+                Some(_) => return Err(Error::Forbidden("instance administrator cannot be modified".into())),
+                None => return Err(Error::not_found("user")),
+            }
+            let role: Option<String> = sqlx::query_scalar("SELECT role FROM team_members WHERE team_id = $1 AND user_id = $2")
+                .bind(team_id).bind(user_id).fetch_optional(&mut *tx).await?;
+            if role.as_deref().is_some_and(|role| role != "contributor") {
+                return Err(Error::Forbidden("team administrator cannot be modified".into()));
+            }
+            if present && role.is_none() {
+                sqlx::query("INSERT INTO team_members (team_id, user_id, role, created_at) VALUES ($1, $2, 'contributor', $3)")
+                    .bind(team_id).bind(user_id).bind(now()).execute(&mut *tx).await?;
+            } else if !present && role.is_some() {
+                sqlx::query("DELETE FROM team_members WHERE team_id = $1 AND user_id = $2 AND role = 'contributor'")
+                    .bind(team_id).bind(user_id).execute(&mut *tx).await?;
+            }
+            tx.commit().await?;
+            Ok(())
+        }).await
+    }
+
     async fn member_role(&self, team_id: Id, user_id: Id) -> Result<Option<TeamRole>> {
         let role: Option<String> =
             sqlx::query_scalar("SELECT role FROM team_members WHERE team_id = $1 AND user_id = $2")

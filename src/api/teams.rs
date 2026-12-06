@@ -264,7 +264,7 @@ pub struct SetMemberRole {
     pub role: TeamRole,
 }
 
-fn validate_team_name(name: &str) -> Result<String, Error> {
+pub(super) fn validate_team_name(name: &str) -> Result<String, Error> {
     let trimmed = name.trim();
     if trimmed.is_empty() {
         return Err(Error::validation("team name must not be empty"));

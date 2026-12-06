@@ -3,13 +3,14 @@
 pub(super) mod read_operations;
 mod reads;
 mod views;
+mod writes;
 
 use axum::Router;
 use axum::extract::{FromRequestParts, Path, Query, Request, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header, request::Parts};
 use axum::middleware::{Next, from_fn_with_state};
 use axum::response::{IntoResponse, Response};
-use axum::routing::get;
+use axum::routing::{delete, get, post};
 use serde::de::DeserializeOwned;
 
 use crate::api::projects::{error_response, json_error};
@@ -20,7 +21,10 @@ use crate::state::AppState;
 pub(crate) fn router(state: AppState) -> Router {
     Router::new()
         .route("/projects", get(reads::projects))
-        .route("/projects/{project_id}", get(reads::project))
+        .route(
+            "/projects/{project_id}",
+            get(reads::project).patch(writes::rename_project),
+        )
         .route("/projects/{project_id}/issues", get(reads::issues))
         .route(
             "/projects/{project_id}/issues/{issue_id}",
@@ -34,10 +38,32 @@ pub(crate) fn router(state: AppState) -> Router {
             "/projects/{project_id}/issues/{issue_id}/events/{event_id}",
             get(reads::event),
         )
-        .route("/teams", get(reads::teams))
+        .route(
+            "/projects/{project_id}/issues/{issue_id}/resolve",
+            post(writes::resolve),
+        )
+        .route(
+            "/projects/{project_id}/issues/{issue_id}/unresolve",
+            post(writes::unresolve),
+        )
+        .route(
+            "/projects/{project_id}/issues/{issue_id}/mute",
+            post(writes::mute),
+        )
+        .route("/teams", get(reads::teams).post(writes::create_team))
         .route("/teams/{team_id}", get(reads::team))
-        .route("/teams/{team_id}/members", get(reads::members))
-        .route("/teams/{team_id}/projects", get(reads::team_projects))
+        .route(
+            "/teams/{team_id}/members",
+            get(reads::members).post(writes::add_contributor),
+        )
+        .route(
+            "/teams/{team_id}/members/{user_id}",
+            delete(writes::remove_contributor),
+        )
+        .route(
+            "/teams/{team_id}/projects",
+            get(reads::team_projects).post(writes::create_project),
+        )
         .route("/users", get(reads::users))
         .fallback(not_found)
         .method_not_allowed_fallback(|| async {

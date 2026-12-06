@@ -366,6 +366,36 @@ impl TeamRepository for SqliteTeamRepository {
         .await
     }
 
+    async fn set_contributor(&self, team_id: Id, user_id: Id, present: bool) -> Result<()> {
+        retry_write(&WritePolicy::default(), "set Contributor membership", || async {
+            let mut tx = super::write::begin_write(&self.db).await?;
+            let team_id = id_to_db(team_id);
+            let user_id = id_to_db(user_id);
+            let instance_role: Option<String> = sqlx::query_scalar("SELECT instance_role FROM users WHERE id = ?")
+                .bind(&user_id).fetch_optional(&mut *tx).await?;
+            match instance_role.as_deref() {
+                Some("member") => {}
+                Some(_) => return Err(Error::Forbidden("instance administrator cannot be modified".into())),
+                None => return Err(Error::not_found("user")),
+            }
+            let role: Option<String> = sqlx::query_scalar("SELECT role FROM team_members WHERE team_id = ? AND user_id = ?")
+                .bind(&team_id).bind(&user_id).fetch_optional(&mut *tx).await?;
+            if role.as_deref().is_some_and(|role| role != "contributor") {
+                return Err(Error::Forbidden("team administrator cannot be modified".into()));
+            }
+            if present && role.is_none() {
+                sqlx::query("INSERT INTO team_members (team_id, user_id, role, created_at) VALUES (?, ?, 'contributor', ?)")
+                    .bind(&team_id).bind(&user_id).bind(ts_to_db(chrono::Utc::now()))
+                    .execute(&mut *tx).await?;
+            } else if !present && role.is_some() {
+                sqlx::query("DELETE FROM team_members WHERE team_id = ? AND user_id = ? AND role = 'contributor'")
+                    .bind(&team_id).bind(&user_id).execute(&mut *tx).await?;
+            }
+            tx.commit().await?;
+            Ok(())
+        }).await
+    }
+
     async fn member_role(&self, team_id: Id, user_id: Id) -> Result<Option<TeamRole>> {
         let row = sqlx::query_as::<_, (String,)>(
             "SELECT role FROM team_members WHERE team_id = ? AND user_id = ?",

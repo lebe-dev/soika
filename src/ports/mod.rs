@@ -27,7 +27,7 @@ pub use event::{EventRepository, NewEvent};
 pub use favorite::FavoriteRepository;
 pub use invite::{InviteRepository, NewInvite};
 pub use issuance_policy::{IssuancePolicyChain, IssuancePolicyRepository};
-pub use issue::{IssueFilter, IssueRepository, IssueSort, IssueUpsert, UpsertOutcome};
+pub use issue::{IssueFilter, IssueRepository, IssueSort, IssueTriage, IssueUpsert, UpsertOutcome};
 pub use mailer::{Mailer, OutboundEmail};
 pub use mute_rule::{NewTagMuteRule, TagMuteRuleRepository};
 pub use passkey::{NewPasskey, PasskeyRepository};
