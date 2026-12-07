@@ -75,4 +75,27 @@ describe('managed configuration banner', () => {
     expect(target.querySelector('a')).toBeNull();
     expect(text).toContain('Managed by deployment configuration');
   });
+
+  it('explains why the public API is unavailable even when all policies are editable', () => {
+    const text = render({ publicApiEnabled: false, apiPolicySource: 'ui' });
+    expect(text.trim()).toBe('The public API is disabled by configuration.');
+    expect(target.querySelector('[data-public-api-disabled]')).not.toBeNull();
+  });
+
+  it('combines the public API notice and all configuration-owned areas in one banner', () => {
+    const text = render({
+      projectSource: 'yaml',
+      publicApiEnabled: false,
+      apiPolicySource: 'yaml'
+    });
+    expect(text).toContain('The public API is disabled by configuration.');
+    expect(text).toContain('Read-only here: projects, API token issuance policy.');
+    expect(target.querySelectorAll('[data-managed-config-banner]')).toHaveLength(1);
+  });
+
+  it('announces the locked issuance policy without labelling an enabled API as disabled', () => {
+    const text = render({ publicApiEnabled: true, apiPolicySource: 'yaml' });
+    expect(text).toContain('Read-only here: API token issuance policy.');
+    expect(target.querySelector('[data-public-api-disabled]')).toBeNull();
+  });
 });

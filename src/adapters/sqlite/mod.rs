@@ -8,6 +8,8 @@
 //! structs (rather than the compile-time `query!` macros) so the crate builds
 //! without a live database or an offline metadata cache.
 
+mod api_token;
+pub use api_token::SqliteApiTokenRepository;
 mod config_sync;
 pub use config_sync::SqliteConfigSync;
 mod convert;

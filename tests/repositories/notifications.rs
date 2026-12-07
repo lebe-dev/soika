@@ -204,6 +204,52 @@ async fn manual_reopen_restarts_alertmanager_delivery() {
 }
 
 #[tokio::test]
+async fn public_api_reopen_restarts_alertmanager_delivery_once() {
+    let mut db = notification_db().await;
+    Arc::make_mut(&mut db.config).management.public_api.enabled = true;
+    let receiver = Receiver::start().await;
+    let (project, issue) = setup(&db, &receiver.url).await;
+    db.issues
+        .set_status(issue.id, IssueStatus::Resolved)
+        .await
+        .unwrap();
+    let issuer = insert_user(&db, "integration@example.com").await;
+    let token = db
+        .public_api_tokens
+        .issue(
+            TokenScope::Project(project.id),
+            TokenMode::ReadWrite,
+            issuer,
+            "Integration",
+            TokenLifetime::Never,
+            db.clock.now(),
+        )
+        .await
+        .unwrap();
+    let app = soika::router::build(db);
+    let uri = format!(
+        "/api/v1/projects/{}/issues/{}/unresolve",
+        project.id, issue.id
+    );
+    for _ in 0..2 {
+        let response = app
+            .clone()
+            .oneshot(
+                Request::post(&uri)
+                    .header("authorization", format!("Bearer {}", token.secret))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+    }
+    let alerts = receiver.snapshot();
+    assert_eq!(alerts.len(), 1);
+    assert_eq!(alerts[0].annotations["trigger"], "regression");
+}
+
+#[tokio::test]
 async fn env_project_labels_apply_to_delivery_and_refresh_identity() {
     let mut db = notification_db().await;
     let receiver = Receiver::start().await;

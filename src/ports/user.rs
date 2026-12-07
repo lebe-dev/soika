@@ -4,6 +4,12 @@ use crate::domain::{AuthProvider, Id, InstanceRole, Locale, User, UserStatus};
 use crate::error::Result;
 use async_trait::async_trait;
 
+pub struct DirectoryUser {
+    pub id: Id,
+    pub email: String,
+    pub display_name: String,
+}
+
 /// Data required to create a new user.
 #[derive(Debug, Clone)]
 pub struct NewUser {
@@ -33,12 +39,21 @@ pub struct UserUpdate {
     pub status: Option<UserStatus>,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum AccountCreation {
+    Regular,
+    InitialOwner,
+    RejectTeamAdminGrant,
+}
+
 /// CRUD + lookups for users.
 #[async_trait]
 pub trait UserRepository: Send + Sync {
     /// Atomically create the account and Contributor memberships in the currently
     /// configured default teams. Defaults are never applied to existing users.
     async fn create(&self, new: NewUser) -> Result<User>;
+    /// Create an account if its email has no configured team Admin grant.
+    async fn create_without_team_admin_grant(&self, new: NewUser) -> Result<User>;
     /// Create the first stored Owner only; check and insert share a write lock.
     async fn create_initial_owner(&self, new: NewUser) -> Result<User>;
     async fn find_by_id(&self, id: Id) -> Result<Option<User>>;
@@ -47,6 +62,7 @@ pub trait UserRepository: Send + Sync {
     /// Set the instance-wide role of a user.
     async fn set_instance_role(&self, id: Id, role: InstanceRole) -> Result<User>;
     async fn list(&self) -> Result<Vec<User>>;
+    async fn directory_page(&self, limit: i64, offset: i64) -> Result<Vec<DirectoryUser>>;
     async fn delete(&self, id: Id) -> Result<()>;
     /// Count of all users (used to gate first-run / bootstrap).
     /// Atomically clear local credentials, passkeys and sessions on SSO conversion.

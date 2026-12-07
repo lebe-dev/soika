@@ -64,7 +64,7 @@
           <input
             type="checkbox"
             bind:checked={inherit}
-            data-managed-readonly={readonly || undefined}
+            data-managed-readonly={managed || undefined}
             disabled={readonly || saving}
           />
           {$t('alertmanager_interval_inherit')}
@@ -78,7 +78,7 @@
           max={86400}
           step={1}
           bind:value={seconds}
-          data-managed-readonly={readonly || undefined}
+          data-managed-readonly={managed || undefined}
           disabled={readonly || saving || inherit}
           required
         />

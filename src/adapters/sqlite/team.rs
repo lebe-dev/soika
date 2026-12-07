@@ -7,7 +7,7 @@ use crate::domain::{
     AuthProvider, Id, InstanceRole, Team, TeamMember, TeamRole, Timestamp, User, UserStatus,
 };
 use crate::error::{Error, Result};
-use crate::ports::TeamRepository;
+use crate::ports::{MemberSummary, TeamRepository};
 use async_trait::async_trait;
 use sqlx::FromRow;
 
@@ -165,6 +165,17 @@ impl TeamRepository for SqliteTeamRepository {
         let rows = sqlx::query_as::<_, TeamRow>(sqlx::AssertSqlSafe(format!(
             "{SELECT_TEAM} ORDER BY name"
         )))
+        .fetch_all(&self.db)
+        .await?;
+        rows.into_iter().map(TeamRow::into_domain).collect()
+    }
+
+    async fn list_page(&self, limit: i64, offset: i64) -> Result<Vec<Team>> {
+        let rows = sqlx::query_as::<_, TeamRow>(sqlx::AssertSqlSafe(format!(
+            "{SELECT_TEAM} ORDER BY name COLLATE BINARY LIMIT ?1 OFFSET ?2"
+        )))
+        .bind(limit)
+        .bind(offset)
         .fetch_all(&self.db)
         .await?;
         rows.into_iter().map(TeamRow::into_domain).collect()
@@ -366,6 +377,36 @@ impl TeamRepository for SqliteTeamRepository {
         .await
     }
 
+    async fn set_contributor(&self, team_id: Id, user_id: Id, present: bool) -> Result<()> {
+        retry_write(&WritePolicy::default(), "set Contributor membership", || async {
+            let mut tx = super::write::begin_write(&self.db).await?;
+            let team_id = id_to_db(team_id);
+            let user_id = id_to_db(user_id);
+            let instance_role: Option<String> = sqlx::query_scalar("SELECT instance_role FROM users WHERE id = ?")
+                .bind(&user_id).fetch_optional(&mut *tx).await?;
+            match instance_role.as_deref() {
+                Some("member") => {}
+                Some(_) => return Err(Error::Forbidden("instance administrator cannot be modified".into())),
+                None => return Err(Error::not_found("user")),
+            }
+            let role: Option<String> = sqlx::query_scalar("SELECT role FROM team_members WHERE team_id = ? AND user_id = ?")
+                .bind(&team_id).bind(&user_id).fetch_optional(&mut *tx).await?;
+            if role.as_deref().is_some_and(|role| role != "contributor") {
+                return Err(Error::Forbidden("team administrator cannot be modified".into()));
+            }
+            if present && role.is_none() {
+                sqlx::query("INSERT INTO team_members (team_id, user_id, role, created_at) VALUES (?, ?, 'contributor', ?)")
+                    .bind(&team_id).bind(&user_id).bind(ts_to_db(chrono::Utc::now()))
+                    .execute(&mut *tx).await?;
+            } else if !present && role.is_some() {
+                sqlx::query("DELETE FROM team_members WHERE team_id = ? AND user_id = ? AND role = 'contributor'")
+                    .bind(&team_id).bind(&user_id).execute(&mut *tx).await?;
+            }
+            tx.commit().await?;
+            Ok(())
+        }).await
+    }
+
     async fn member_role(&self, team_id: Id, user_id: Id) -> Result<Option<TeamRole>> {
         let row = sqlx::query_as::<_, (String,)>(
             "SELECT role FROM team_members WHERE team_id = ? AND user_id = ?",
@@ -389,5 +430,33 @@ impl TeamRepository for SqliteTeamRepository {
         .fetch_all(&self.db)
         .await?;
         rows.into_iter().map(MemberUserRow::into_domain).collect()
+    }
+
+    async fn member_page(
+        &self,
+        team_id: Id,
+        limit: i64,
+        offset: i64,
+    ) -> Result<Vec<MemberSummary>> {
+        let rows = sqlx::query_as::<_, (String, String, String)>(
+            "SELECT u.id, u.display_name, m.role
+             FROM team_members m JOIN users u ON u.id = m.user_id
+             WHERE m.team_id = ?3
+             ORDER BY u.display_name COLLATE BINARY, u.id LIMIT ?1 OFFSET ?2",
+        )
+        .bind(limit)
+        .bind(offset)
+        .bind(id_to_db(team_id))
+        .fetch_all(&self.db)
+        .await?;
+        rows.into_iter()
+            .map(|(id, display_name, role)| {
+                Ok(MemberSummary {
+                    user_id: id_from_db(&id)?,
+                    display_name,
+                    role: TeamRole::from_db(&role),
+                })
+            })
+            .collect()
     }
 }

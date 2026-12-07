@@ -17,6 +17,9 @@ mod mute_rules;
 mod notifications;
 mod passkeys;
 mod projects;
+mod public_api_lifecycle;
+mod public_api_policy;
+mod public_api_tokens;
 mod sessions;
 mod settings;
 mod teams;
@@ -95,7 +98,7 @@ mod fixtures {
         insert_project(db, team_id, "p", "dsn-p").await
     }
 
-    fn test_config() -> Config {
+    pub(super) fn test_config() -> Config {
         Config {
             management: Default::default(),
             organization_name: "test".into(),

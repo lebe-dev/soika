@@ -9,6 +9,7 @@
     type Invite,
     type TeamRole
   } from '$lib/api';
+  import type { PublicApiTokenSettings } from '$lib/api/public-api';
   import { reportUnexpected } from '$lib/report';
   import { authStore } from '$lib/stores/auth.svelte';
   import { Button } from '$lib/components/ui/button';
@@ -19,6 +20,8 @@
   import * as DropdownMenu from '$lib/components/ui/dropdown-menu';
   import { toast } from '$lib/components/ui/sonner';
   import CopyField from '$lib/components/copy-field.svelte';
+  import ApiTokens from '$lib/components/api-tokens.svelte';
+  import ManagedConfigBanner from '$lib/components/managed-config-banner.svelte';
   import { formatRelative } from '$lib/format';
   import Pencil from '@lucide/svelte/icons/pencil';
   import Trash2 from '@lucide/svelte/icons/trash-2';
@@ -43,6 +46,7 @@
   // team roles, and invites is allowed for an instance manager OR a Team Admin
   // of this team. The backend enforces all of this.
   let { data }: { data: PageData } = $props();
+  let apiTokenSettings = $state<PublicApiTokenSettings | null>(null);
 
   const team = $derived<Team>(data.team);
   const allUsers = $derived<AdminUser[]>(data.users);
@@ -282,7 +286,7 @@
     {$t('orphaned_team')}
   </p>{/if}
 
-<div class="space-y-6">
+<div class="managed-config-area space-y-6">
   <!-- Identity: team chip + soft stat pills. The pills carry the at-a-glance
        summary so the sections below can stay quiet. -->
   <EntityHeader title={team.name} avatarId={team.id} back={{ href: '/teams', label: $t('teams') }}>
@@ -295,9 +299,6 @@
       </StatPill>
       {#if myRole}
         <StatPill>{$t('you_re')} <strong class="capitalize">{$t(myRole)}</strong></StatPill>
-      {/if}
-      {#if teamsManaged}
-        <StatPill>{$t('managed_by_configuration')}</StatPill>
       {/if}
     {/snippet}
     {#snippet actions()}
@@ -323,6 +324,12 @@
     {/snippet}
   </EntityHeader>
 
+  <ManagedConfigBanner
+    teamSource={data.telemetry?.team_management_source}
+    publicApiEnabled={apiTokenSettings?.enabled}
+    apiPolicySource={apiTokenSettings?.policy_source}
+  />
+
   {#snippet inviteButton()}
     {#if canInvite}
       <Button variant="outline" size="sm" class="gap-1.5" onclick={openInvite}>
@@ -335,7 +342,13 @@
           <Tooltip.Trigger>
             {#snippet child({ props })}
               <span {...props} class="inline-flex" tabindex="0" role="button" aria-disabled="true">
-                <Button variant="outline" size="sm" class="gap-1.5" disabled>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  class="gap-1.5"
+                  data-managed-readonly={teamsManaged || undefined}
+                  disabled
+                >
                   <Link2 class="size-4" />
                   {$t('invite_by_link')}
                 </Button>
@@ -545,6 +558,13 @@
       {/if}
     </Card.Content>
   </Card.Root>
+  {#key team.id}
+    <ApiTokens
+      scope={{ kind: 'team', id: team.id }}
+      admin={canManageTeam}
+      onSettingsChange={(settings) => (apiTokenSettings = settings)}
+    />
+  {/key}
 </div>
 
 <!-- Rename dialog (admin) -->

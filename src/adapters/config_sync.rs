@@ -88,9 +88,7 @@ where
         }
         let now = DB::now();
         let mut report = SyncReport {
-            loaded: settings.project_source == ManagementSource::Yaml
-                || settings.team_source == ManagementSource::Yaml
-                || settings.notification_source == ManagementSource::Yaml,
+            loaded: settings.uses_yaml(),
             synced_at: Some(chrono::Utc::now()),
             projects_in_file: desired.projects.as_ref().map_or(0, Vec::len),
             teams_in_file: desired.teams.as_ref().map_or(0, Vec::len),

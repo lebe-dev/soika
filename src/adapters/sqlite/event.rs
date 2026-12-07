@@ -12,7 +12,7 @@
 
 use super::{Db, retry_write};
 use crate::config::WritePolicy;
-use crate::domain::{Event, Id, Timestamp};
+use crate::domain::{Event, EventSummary, Id, Timestamp};
 use crate::error::{Error, Result};
 use crate::ports::{EventRepository, NewEvent};
 use async_trait::async_trait;
@@ -138,6 +138,27 @@ impl EventRepository for SqliteEventRepository {
         row.as_ref().map(row_to_event).transpose()
     }
 
+    async fn find_for_issue(
+        &self,
+        project_id: Id,
+        owning_team: Option<Id>,
+        issue_id: Id,
+        id: Id,
+    ) -> Result<Option<Event>> {
+        let sql = format!(
+            "SELECT {EVENT_COLS} FROM events WHERE id = ? AND issue_id = ?2 AND project_id = ?3
+             AND (?4 IS NULL OR EXISTS (SELECT 1 FROM projects WHERE id = ?3 AND team_id = ?4))"
+        );
+        let row = sqlx::query(sqlx::AssertSqlSafe(&*sql))
+            .bind(id.to_string())
+            .bind(issue_id.to_string())
+            .bind(project_id.to_string())
+            .bind(owning_team.map(|id| id.to_string()))
+            .fetch_optional(&self.db)
+            .await?;
+        row.as_ref().map(row_to_event).transpose()
+    }
+
     async fn recent_events(&self, issue_id: Id, limit: i64) -> Result<Vec<Event>> {
         let limit = limit.clamp(1, 500);
         // Secondary sort on id makes ordering deterministic when timestamps tie.
@@ -151,6 +172,40 @@ impl EventRepository for SqliteEventRepository {
             .fetch_all(&self.db)
             .await?;
         rows.iter().map(row_to_event).collect()
+    }
+
+    async fn list_summaries(
+        &self,
+        project_id: Id,
+        owning_team: Option<Id>,
+        issue_id: Id,
+        limit: i64,
+        offset: i64,
+    ) -> Result<Vec<EventSummary>> {
+        let rows = sqlx::query(
+            "SELECT id, event_id, issue_id, project_id, received_at FROM events
+             WHERE issue_id = ?1 AND project_id = ?2
+             AND (?5 IS NULL OR EXISTS (SELECT 1 FROM projects WHERE id = ?2 AND team_id = ?5))
+             ORDER BY received_at DESC, id DESC LIMIT ?3 OFFSET ?4",
+        )
+        .bind(issue_id.to_string())
+        .bind(project_id.to_string())
+        .bind(limit)
+        .bind(offset)
+        .bind(owning_team.map(|id| id.to_string()))
+        .fetch_all(&self.db)
+        .await?;
+        rows.iter()
+            .map(|row| {
+                Ok(EventSummary {
+                    id: parse_id(row.try_get("id")?)?,
+                    event_id: row.try_get("event_id")?,
+                    issue_id: parse_id(row.try_get("issue_id")?)?,
+                    project_id: parse_id(row.try_get("project_id")?)?,
+                    received_at: parse_ts(row.try_get("received_at")?)?,
+                })
+            })
+            .collect()
     }
 
     async fn latest_for_issue(&self, issue_id: Id) -> Result<Option<Event>> {

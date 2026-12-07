@@ -588,8 +588,8 @@ file status and the last synchronization report.
 `SERVICE_MANAGEMENT_SOURCE` selects `ui` or `env` for notification settings and locks the organization name to `ORGANIZATION_NAME` in env mode; see [Notifications](NOTIFICATIONS.md).
 
 `CONFIG_PATH` defaults to `/etc/soika/config.yaml`. A readable, valid file is
-required whenever either source is `yaml`. `version: 1` and the section for each
-YAML-managed type are mandatory; empty sections must be explicit. Unknown fields,
+required whenever a management source is `yaml`. Include `version: 1` and an
+explicit section for each YAML-managed type, even if empty. Unknown fields,
 duplicate keys/entities, invalid slugs, retention values and webhook URLs fail
 startup. Sections for UI-managed types are ignored. For local development use
 `CONFIG_PATH=deploy/config.yaml`. The repository root contains a commented
@@ -716,6 +716,122 @@ Passkeys and SSO are mutually exclusive: disable one before upgrading if both
 were enabled. Under SSO, old local non-Owner sessions are rejected and the first
 SSO login converts matching local accounts to SSO-only, revoking their password,
 passkeys and previous sessions. Effective Owners retain the documented fallback.
+
+## Public API deployment
+
+Set `PUBLIC_API_ENABLED=true` and restart Soika to enable `/api/v1`
+and token lifecycle operations. The default is `false`. While disabled, these
+endpoints return HTTP 404. Stored tokens keep their original expiry times.
+
+See the [public API v1 reference](PUBLIC-API.md) for integration authentication,
+routes, and response fields.
+
+`PUBLIC_API_POLICY_SOURCE` defaults to `ui`, which stores issuance policies in
+the database. Set it to `yaml` to manage these policies through `CONFIG_PATH`.
+This setting applies independently of project and team management and
+requires a valid `public_api` section even while the public API is disabled.
+Use `public_api: {}` for the default policy. Soika generates token secrets and
+rejects token or secret fields in the file.
+
+Use team names and project slugs to identify resources in the file. An
+omitted rule inherits broader restrictions. Set `admin_read_only: false` to
+block issuance of tokens with only read permissions. Set
+`admin_read_write: false` to block issuance of any token with a write
+permission. The write rule also controls grants that combine read and write
+permissions. These rules apply to policies managed in the UI. Set
+`contributor_read_only: true` on a team or project to let its Contributors
+issue tokens with read permissions. A broader `false` takes precedence.
+
+This policy allows Platform Contributors to issue tokens with read permissions
+for their team and its projects. It excludes the `backend-api` project.
+The instance rule blocks issuance of tokens with write permissions at every
+scope.
+
+```yaml
+version: 1
+public_api:
+  instance:
+    admin_read_write: false
+  teams:
+    Platform:
+      contributor_read_only: true
+  projects:
+    backend-api:
+      contributor_read_only: false
+```
+
+If projects or teams also use YAML management, include their resource sections
+in the same file. Restart Soika to apply YAML policy changes.
+
+### Issue and rotate tokens
+
+Open **API Tokens** in the instance, team, or project settings. Select the
+permissions the integration needs. For example, select Resolve issues,
+Unresolve issues, and Mute issues to issue a triage token. Add Read issues
+if the integration also needs to list or get issues.
+
+Choose a lifetime of 7, 30, or 90 days, or enter a positive custom duration.
+Choose **Never** for a token without an expiry. A token stops working when it
+expires or you revoke it.
+
+Copy the token secret when you issue or rotate it. Store the secret in your
+integration's credential store. Soika shows it once and keeps only a salted
+hash.
+
+If you lose a secret for an active token, confirm a rotation in **API Tokens**.
+Rotation immediately invalidates the existing secret and keeps the token's
+permissions and expiry. The current issuance policy must allow the token's
+full set of permissions for rotation to succeed. Update the integration with
+the new secret. If you lose the new secret or the rotation response, rotate
+again while the token is active. If the token has expired or been revoked,
+issue a replacement within the current policy.
+
+### Connect an MCP client
+
+Set `MCP_ENABLED=true` and `PUBLIC_API_ENABLED=true`, then restart Soika.
+`MCP_ENABLED` defaults to `false`. If either flag is off, `/api/mcp` returns
+HTTP 404. In **Admin**, open **Service settings** and find the **MCP** card
+below **API Tokens**. The card shows the full endpoint URL and connection
+instructions when MCP is available. Otherwise, it lists the disabled
+prerequisites.
+
+Set the client transport to Streamable HTTP and use `/api/mcp` on the
+configured `BASE_URL`. Send `Authorization: Bearer <token>` on every request.
+If the client sends an `Origin` header, use the origin from `BASE_URL`.
+If you use a reverse proxy, forward a single public `Host` header to Soika.
+
+Soika supports MCP protocol revisions `2025-03-26`, `2025-06-18`,
+`2025-11-25`, and `2026-07-28`. The endpoint uses stateless requests and JSON
+responses.
+
+To list tools with the MCP Python SDK, install `mcp>=2.3,<3`. Set
+`SOIKA_API_TOKEN` in the client environment and replace the URL below with
+your endpoint. [Python SDK transport reference](https://py.sdk.modelcontextprotocol.io/client/transports/)
+
+```python
+import asyncio
+import os
+
+import httpx2
+from mcp import Client
+from mcp.client.streamable_http import streamable_http_client
+
+
+async def main():
+    headers = {"Authorization": f"Bearer {os.environ['SOIKA_API_TOKEN']}"}
+    async with httpx2.AsyncClient(headers=headers) as http:
+        transport = streamable_http_client(
+            "https://errors.example.com/api/mcp", http_client=http
+        )
+        async with Client(transport) as client:
+            result = await client.list_tools()
+            print([tool.name for tool in result.tools])
+
+
+asyncio.run(main())
+```
+
+See the [MCP reference](MCP.md) for tools and token permissions.
 
 ## SPA configuration API
 

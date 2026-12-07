@@ -22,6 +22,15 @@ envs:
   # Team membership source: ui or yaml.
   - name: TEAM_MANAGEMENT_SOURCE
     value: "ui"
+  # Enable the public API and token lifecycle operations.
+  - name: PUBLIC_API_ENABLED
+    value: "false"
+  # Token issuance policy source. Use ui or yaml.
+  - name: PUBLIC_API_POLICY_SOURCE
+    value: "ui"
+  # Enable the MCP endpoint at /api/mcp; requires PUBLIC_API_ENABLED=true.
+  - name: MCP_ENABLED
+    value: "false"
   # Enable Alertmanager delivery and refresh.
   - name: NOTIFICATIONS_ALERTMANAGER_ENABLED
     value: "false"
@@ -388,6 +397,8 @@ configFile:
     version: 1
     projects: []
     teams: []
+    # Issuance policies for PUBLIC_API_POLICY_SOURCE=yaml.
+    public_api: {}
     # Templates and project overrides belong in this file. Global defaults belong in envs
     # (SERVICE_MANAGEMENT_SOURCE=env) or Admin -> Notifications (ui).
     # Example project entry (requires an existing or file-defined Platform team):

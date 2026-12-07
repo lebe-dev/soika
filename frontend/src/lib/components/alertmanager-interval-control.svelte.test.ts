@@ -23,7 +23,7 @@ afterEach(async () => {
   await unmount(component);
   target.remove();
 });
-function render(projectId?: string, readonly = false) {
+function render(projectId?: string, readonly = false, managed = readonly) {
   flushSync(() => {
     component = mount(Control, {
       target,
@@ -31,7 +31,7 @@ function render(projectId?: string, readonly = false) {
         interval: { interval_seconds: projectId ? null : 300, effective_interval_seconds: 300 },
         projectId,
         readonly,
-        managed: readonly
+        managed
       }
     });
   });
@@ -77,5 +77,11 @@ it('marks both managed interval controls, including the inheritance checkbox', (
 it('does not mark an inherited interval as configuration-managed', () => {
   render('project-id');
   expect(target.querySelector('input[type="number"]:disabled')).not.toBeNull();
+  expect(target.querySelector('[data-managed-readonly]')).toBeNull();
+});
+
+it('does not mark interval controls made read-only by project permissions', () => {
+  render('project-id', true, false);
+  expect(target.querySelectorAll('input:disabled')).toHaveLength(2);
   expect(target.querySelector('[data-managed-readonly]')).toBeNull();
 });

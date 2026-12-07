@@ -26,6 +26,9 @@ pub struct ManagementSettings {
     pub service_source: ManagementSource,
     pub default_team_ids: Vec<super::Id>,
     pub notification_source: ManagementSource,
+    pub public_api: PublicApiSettings,
+    #[serde(skip)]
+    pub mcp_enabled: bool,
     pub project_orphan_policy: OrphanPolicy,
     pub team_orphan_policy: OrphanPolicy,
 }
@@ -38,11 +41,29 @@ impl Default for ManagementSettings {
             service_source: ManagementSource::Ui,
             default_team_ids: Vec::new(),
             notification_source: ManagementSource::Ui,
+            public_api: PublicApiSettings::default(),
+            mcp_enabled: false,
             project_orphan_policy: OrphanPolicy::Readonly,
             team_orphan_policy: OrphanPolicy::Readonly,
         }
     }
 }
+
+impl ManagementSettings {
+    pub fn uses_yaml(&self) -> bool {
+        self.project_source == ManagementSource::Yaml
+            || self.team_source == ManagementSource::Yaml
+            || self.notification_source == ManagementSource::Yaml
+            || self.public_api.policy_source == ManagementSource::Yaml
+    }
+}
+
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct PublicApiSettings {
+    pub enabled: bool,
+    pub policy_source: ManagementSource,
+}
+
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ConfigFile {
@@ -50,10 +71,27 @@ pub struct ConfigFile {
     pub notifications: Option<super::notifications::NotificationConfig>,
     pub projects: Option<Vec<ProjectConfig>>,
     pub teams: Option<Vec<TeamConfig>>,
+    pub public_api: Option<PublicApiPolicyConfig>,
     #[serde(skip)]
     pub alertmanager_project_labels: BTreeMap<String, BTreeMap<String, String>>,
     #[serde(skip)]
     pub alertmanager_templates: AlertmanagerTemplates,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct PublicApiPolicyConfig {
+    pub instance: IssuancePolicy,
+    pub teams: BTreeMap<String, IssuancePolicy>,
+    pub projects: BTreeMap<String, IssuancePolicy>,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct IssuancePolicy {
+    pub admin_read_only: Option<bool>,
+    pub admin_read_write: Option<bool>,
+    pub contributor_read_only: Option<bool>,
 }
 
 /// Optional template overrides supplied by YAML in env service management mode.
@@ -159,6 +197,25 @@ pub fn parse(text: &str, settings: &ManagementSettings) -> Result<ConfigFile> {
             .as_ref()
             .ok_or_else(|| Error::validation("notifications section is required"))?
             .validate_stored()?;
+    }
+    if let Some(policy) = &file.public_api {
+        if policy.teams.keys().any(|name| name.trim().is_empty()) {
+            return Err(Error::validation("empty team name in public_api policy"));
+        }
+        if policy
+            .projects
+            .keys()
+            .any(|slug| super::validate_slug(slug).is_err())
+        {
+            return Err(Error::validation(
+                "invalid project slug in public_api policy",
+            ));
+        }
+    }
+    if settings.public_api.policy_source != ManagementSource::Yaml {
+        file.public_api = None;
+    } else if file.public_api.is_none() {
+        return Err(Error::validation("public_api section is required"));
     }
     validate_projects(file.projects.as_deref().unwrap_or_default())?;
     validate_teams(file.teams.iter().flatten())?;
@@ -423,6 +480,30 @@ pub fn validate_plan(
     let mut errors = Vec::new();
     if let Err(error) = validate_references(file, teams) {
         errors.push(error.to_string());
+    }
+    if let Some(policy) = &file.public_api {
+        for name in policy.teams.keys() {
+            let in_file = file.teams.iter().flatten().any(|team| &team.name == name);
+            let retained = (file.teams.is_none()
+                || settings.team_orphan_policy != OrphanPolicy::Delete)
+                && teams.contains(name);
+            if !in_file && !retained {
+                errors.push(format!("unknown public_api team {name:?}"));
+            }
+        }
+        for slug in policy.projects.keys() {
+            let in_file = file
+                .projects
+                .iter()
+                .flatten()
+                .any(|project| &project.slug == slug);
+            let retained = (file.projects.is_none()
+                || settings.project_orphan_policy != OrphanPolicy::Delete)
+                && projects.iter().any(|(current, _)| current == slug);
+            if !in_file && !retained {
+                errors.push(format!("unknown public_api project {slug:?}"));
+            }
+        }
     }
     if let Some(desired_teams) = &file.teams
         && settings.team_orphan_policy == OrphanPolicy::Delete

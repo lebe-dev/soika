@@ -10,6 +10,8 @@
 //! is isolated in [`row_to_project`].
 
 use super::Db;
+use super::write::retry_write;
+use crate::config::WritePolicy;
 use crate::domain::{Id, Project};
 use crate::error::{Error, Result};
 use crate::ports::{NewProject, ProjectRepository, ProjectUpdate};
@@ -149,6 +151,30 @@ impl ProjectRepository for SqliteProjectRepository {
         rows.iter().map(row_to_project).collect()
     }
 
+    async fn list_page(
+        &self,
+        team_id: Option<Id>,
+        limit: i64,
+        offset: i64,
+    ) -> Result<Vec<Project>> {
+        let filter = if team_id.is_some() {
+            "WHERE team_id = ?3"
+        } else {
+            ""
+        };
+        let sql = format!(
+            "SELECT {PROJECT_COLS} FROM projects {filter} ORDER BY name COLLATE BINARY, id LIMIT ?1 OFFSET ?2"
+        );
+        let mut query = sqlx::query(sqlx::AssertSqlSafe(sql))
+            .bind(limit)
+            .bind(offset);
+        if let Some(team_id) = team_id {
+            query = query.bind(team_id.to_string());
+        }
+        let rows = query.fetch_all(&self.db).await?;
+        rows.iter().map(row_to_project).collect()
+    }
+
     async fn list_for_user(&self, user_id: Id) -> Result<Vec<Project>> {
         // Variant A (closed membership): a user can see a project iff they are a
         // member of the team that owns it. There is no direct project membership
@@ -209,6 +235,26 @@ impl ProjectRepository for SqliteProjectRepository {
             Some(r) => row_to_project(&r),
             None => Err(Error::not_found(format!("project {id}"))),
         }
+    }
+
+    async fn rename_active(&self, id: Id, owning_team: Option<Id>, name: &str) -> Result<Project> {
+        retry_write(&WritePolicy::default(), "rename active project", || async {
+            let mut tx = super::write::begin_write(&self.db).await?;
+            super::require_writable_project(&mut tx, id, owning_team).await?;
+            let sql = format!(
+                "UPDATE projects SET name = ?, updated_at = ? WHERE id = ? RETURNING {PROJECT_COLS}"
+            );
+            let row = sqlx::query(sqlx::AssertSqlSafe(&*sql))
+                .bind(name)
+                .bind(chrono::Utc::now().to_rfc3339())
+                .bind(id.to_string())
+                .fetch_one(&mut *tx)
+                .await?;
+            let project = row_to_project(&row)?;
+            tx.commit().await?;
+            Ok(project)
+        })
+        .await
     }
 
     async fn regenerate_dsn(&self, id: Id, new_dsn_public_key: String) -> Result<Project> {

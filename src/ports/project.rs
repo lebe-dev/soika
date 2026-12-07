@@ -54,10 +54,15 @@ pub trait ProjectRepository: Send + Sync {
     async fn list(&self) -> Result<Vec<Project>>;
     /// Projects belonging to a team.
     async fn list_for_team(&self, team_id: Id) -> Result<Vec<Project>>;
+    async fn list_page(&self, team_id: Option<Id>, limit: i64, offset: i64)
+    -> Result<Vec<Project>>;
     /// Projects visible to a user (via membership).
     async fn list_for_user(&self, user_id: Id) -> Result<Vec<Project>>;
 
     async fn update(&self, id: Id, update: ProjectUpdate) -> Result<Project>;
+
+    /// Rename an enabled project, optionally scoped to its current owning team.
+    async fn rename_active(&self, id: Id, owning_team: Option<Id>, name: &str) -> Result<Project>;
 
     /// Rotate the DSN public key (regenerate-dsn).
     async fn regenerate_dsn(&self, id: Id, new_dsn_public_key: String) -> Result<Project>;

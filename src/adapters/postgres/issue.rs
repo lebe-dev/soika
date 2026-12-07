@@ -19,7 +19,9 @@ use crate::adapters::retry::retry_write;
 use crate::config::WritePolicy;
 use crate::domain::{Id, Issue, IssueStatus, MuteSpec, Timestamp};
 use crate::error::{Error, Result};
-use crate::ports::{IssueFilter, IssueRepository, IssueSort, IssueUpsert, UpsertOutcome};
+use crate::ports::{
+    IssueFilter, IssueRepository, IssueSort, IssueTriage, IssueUpsert, TriageOutcome, UpsertOutcome,
+};
 use async_trait::async_trait;
 use sqlx::{AssertSqlSafe, FromRow, Postgres, Transaction};
 use std::collections::HashMap;
@@ -457,6 +459,55 @@ impl IssueRepository for PgIssueRepository {
             .into_domain()
     }
 
+    async fn triage_scoped(
+        &self,
+        project_id: Id,
+        owning_team: Option<Id>,
+        issue_id: Id,
+        triage: IssueTriage,
+        now: Timestamp,
+    ) -> Result<TriageOutcome> {
+        let may_reopen = matches!(triage, IssueTriage::Unresolve);
+        let fields = triage.fields(now);
+        retry_write(&self.write, "triage scoped issue", || async {
+            let mut tx = self.db.begin().await?;
+            super::require_writable_project(&mut tx, project_id, owning_team).await?;
+            let reopened = if may_reopen {
+                let status: String = sqlx::query_scalar(
+                    "SELECT status FROM issues WHERE id = $1 AND project_id = $2 FOR UPDATE",
+                )
+                .bind(issue_id)
+                .bind(project_id)
+                .fetch_optional(&mut *tx)
+                .await?
+                .ok_or_else(|| Error::not_found("issue"))?;
+                status != IssueStatus::Unresolved.as_str()
+            } else {
+                false
+            };
+            let row = sqlx::query_as::<_, IssueRow>(AssertSqlSafe(format!(
+                "UPDATE issues SET status = $1, muted_at = $2, muted_until = $3,
+                 mute_threshold = $4, mute_window_seconds = $5, updated_at = $6
+                 WHERE id = $7 AND project_id = $8 RETURNING {ISSUE_COLS}"
+            )))
+            .bind(fields.status.as_str())
+            .bind(fields.muted_at.map(ts))
+            .bind(fields.muted_until.map(ts))
+            .bind(fields.mute_threshold)
+            .bind(fields.mute_window_seconds)
+            .bind(ts(now))
+            .bind(issue_id)
+            .bind(project_id)
+            .fetch_optional(&mut *tx)
+            .await?
+            .ok_or_else(|| Error::not_found("issue"))?;
+            let issue = row.into_domain()?;
+            tx.commit().await?;
+            Ok(TriageOutcome { issue, reopened })
+        })
+        .await
+    }
+
     async fn clear_expired_mutes(&self, now: Timestamp) -> Result<u64> {
         // Time-based mutes only (muted_until set & passed). Event-rate mutes
         // (muted_until NULL) are resurfaced by ingestion, never here.
@@ -486,6 +537,10 @@ impl IssueRepository for PgIssueRepository {
 
         let mut sql = format!("SELECT {ISSUE_COLS} FROM issues WHERE project_id = $1");
         let mut binds: Vec<String> = Vec::new();
+        if let Some(team_id) = filter.owning_team {
+            sql.push_str(" AND EXISTS (SELECT 1 FROM projects WHERE id = issues.project_id AND team_id = $2::uuid)");
+            binds.push(team_id.to_string());
+        }
         let exact = [
             ("status", filter.status.map(|s| s.as_str().to_string())),
             ("level", filter.level),
@@ -511,7 +566,7 @@ impl IssueRepository for PgIssueRepository {
         };
         let n = binds.len() + 2;
         sql.push_str(&format!(
-            " ORDER BY {order_by} LIMIT ${n} OFFSET ${}",
+            " ORDER BY {order_by}, id DESC LIMIT ${n} OFFSET ${}",
             n + 1
         ));
 

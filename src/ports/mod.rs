@@ -11,6 +11,7 @@ mod clock;
 mod event;
 mod favorite;
 mod invite;
+mod issuance_policy;
 mod issue;
 mod mailer;
 mod mute_rule;
@@ -25,18 +26,25 @@ pub use clock::Clock;
 pub use event::{EventRepository, NewEvent};
 pub use favorite::FavoriteRepository;
 pub use invite::{InviteRepository, NewInvite};
-pub use issue::{IssueFilter, IssueRepository, IssueSort, IssueUpsert, UpsertOutcome};
+pub use issuance_policy::{IssuancePolicyChain, IssuancePolicyRepository};
+pub use issue::{
+    IssueFilter, IssueRepository, IssueSort, IssueTriage, IssueUpsert, TriageOutcome, UpsertOutcome,
+};
 pub use mailer::{Mailer, OutboundEmail};
 pub use mute_rule::{NewTagMuteRule, TagMuteRuleRepository};
 pub use passkey::{NewPasskey, PasskeyRepository};
 pub use project::{NewProject, ProjectRepository, ProjectUpdate};
 pub use session::SessionRepository;
 pub use settings::SettingsRepository;
-pub use team::TeamRepository;
-pub use user::{NewUser, UserRepository, UserUpdate};
+pub use team::{MemberSummary, TeamRepository};
+pub(crate) use user::AccountCreation;
+pub use user::{DirectoryUser, NewUser, UserRepository, UserUpdate};
 
 mod auth_challenge;
 pub use auth_challenge::AuthChallengeRepository;
+
+mod api_token;
+pub use api_token::{ApiTokenRepository, NewApiToken, StoredApiTokenCredential};
 
 mod notifications;
 pub use notifications::NotificationRepository;

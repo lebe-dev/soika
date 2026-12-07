@@ -4,6 +4,8 @@
 # CONFIG_PATH=/etc/soika/config.yaml
 # PROJECT_MANAGEMENT_SOURCE=yaml
 # TEAM_MANAGEMENT_SOURCE=yaml
+# PUBLIC_API_ENABLED=true
+# PUBLIC_API_POLICY_SOURCE=yaml
 # SERVICE_MANAGEMENT_SOURCE=env
 # NOTIFICATIONS_ALERTMANAGER_ENABLED=true
 # ALERTMANAGER_URL=http://alertmanager.monitoring:9093
@@ -11,10 +13,9 @@
 # ALERTMANAGER_DEFAULT_SEVERITY=warning
 # BASE_URL=https://errors.example.com
 # The file is read once at startup from CONFIG_PATH (default /etc/soika/config.yaml);
-# restart the service to apply changes. Each section is used only when its
-# management source selects the file; sections owned by the UI are ignored.
-# String values may reference environment variables as ${NAME}; an unset
-# variable fails startup. Never put DSNs or credentials in this file.
+# restart the service to apply changes. Each section has its own management source.
+# String values outside public_api may reference environment variables as ${NAME}.
+# An unset variable fails startup. Never put DSNs or credentials in this file.
 
 # Schema version; must be 1.
 version: 1
@@ -112,3 +113,18 @@ notifications:
 
 # Channel settings and global defaults are configured through env or the admin UI.
 # See docs/NOTIFICATIONS.md for legacy configuration compatibility.
+
+# Token issuance policy for PUBLIC_API_POLICY_SOURCE=yaml.
+# Use public_api: {} if you want the default policy.
+public_api:
+  instance:
+    # Disable Read-Write token issuance at all scopes.
+    admin_read_write: false
+  teams:
+    # Match the team name exactly.
+    Platform:
+      contributor_read_only: true
+  projects:
+    # Match the project slug. A project rule can restrict the team rule.
+    backend-api:
+      contributor_read_only: false

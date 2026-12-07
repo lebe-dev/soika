@@ -15,6 +15,26 @@ use sqlx::SqlitePool;
 /// Shared handle held by each adapter struct.
 pub type Db = SqlitePool;
 
+/// Check availability and ownership inside an immediate write transaction.
+pub(crate) async fn require_writable_project(
+    conn: &mut sqlx::SqliteConnection,
+    project_id: Id,
+    owning_team: Option<Id>,
+) -> Result<(), Error> {
+    let row: Option<i64> = sqlx::query_scalar(
+        "SELECT orphaned_at IS NOT NULL FROM projects WHERE id = ?1 AND (?2 IS NULL OR team_id = ?2)",
+    )
+    .bind(id_to_db(project_id))
+    .bind(owning_team.map(id_to_db))
+    .fetch_optional(conn)
+    .await?;
+    match row {
+        Some(0) => Ok(()),
+        Some(_) => Err(Error::Forbidden("disabled projects are read-only".into())),
+        None => Err(Error::not_found("project")),
+    }
+}
+
 /// Serialize an [`Id`] (UUID) to its TEXT database form.
 pub(crate) fn id_to_db(id: Id) -> String {
     id.to_string()

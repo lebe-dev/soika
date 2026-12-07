@@ -13,6 +13,7 @@ use axum::Json;
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
+use chrono::Datelike as _;
 use serde::{Deserialize, Serialize};
 
 use crate::api::projects::{CurrentUser, error_response, require_member, resolve_project};
@@ -168,6 +169,7 @@ fn to_filter(query: IssueListQuery) -> std::result::Result<IssueFilter, Response
     let blank_to_none = |s: Option<String>| s.filter(|v| !v.trim().is_empty());
 
     Ok(IssueFilter {
+        owning_team: None,
         status,
         level: blank_to_none(query.level),
         environment: blank_to_none(query.environment),
@@ -361,7 +363,7 @@ impl MuteRequest {
     ///
     /// Rejects mixing the duration and event-rate shapes, a partial event-rate
     /// pair, and non-positive values.
-    fn to_spec(
+    pub(super) fn to_spec(
         &self,
         now: crate::domain::Timestamp,
     ) -> std::result::Result<MuteSpec, &'static str> {
@@ -375,7 +377,11 @@ impl MuteRequest {
             if secs <= 0 {
                 return Err("duration_seconds must be positive");
             }
-            return Ok(MuteSpec::Until(now + chrono::Duration::seconds(secs)));
+            let until = chrono::TimeDelta::try_seconds(secs)
+                .and_then(|duration| now.checked_add_signed(duration))
+                .filter(|until| until.year() <= 9999)
+                .ok_or("duration_seconds is out of range")?;
+            return Ok(MuteSpec::Until(until));
         }
 
         if has_rate {
@@ -384,6 +390,12 @@ impl MuteRequest {
             };
             if events <= 0 || window_seconds <= 0 {
                 return Err("events and window_seconds must be positive");
+            }
+            if chrono::TimeDelta::try_seconds(window_seconds)
+                .and_then(|window| now.checked_sub_signed(window))
+                .is_none()
+            {
+                return Err("window_seconds is out of range");
             }
             return Ok(MuteSpec::EventRate {
                 threshold: events,
@@ -502,18 +514,22 @@ async fn set_status(
     let reopened = issue.status != IssueStatus::Unresolved && status == IssueStatus::Unresolved;
     match state.issues.set_status(issue.id, status).await {
         Ok(issue) => {
-            if reopened
-                && !project.muted
-                && project.orphaned_at.is_none()
-                && let Err(error) =
-                    crate::alertmanager::notify(&state, &project, &issue, "regression").await
-            {
-                tracing::warn!(error = %error, issue_id = %issue.id, channel = "alertmanager", "notification delivery failed");
+            if reopened {
+                notify_manual_reopen(&state, &project, &issue).await;
             }
             tracing::info!(issue_id = %issue.id, project_id = %issue.project_id, status = ?issue.status, "issue updated");
             Json(IssueView::from_issue(issue, project.slug)).into_response()
         }
         Err(err) => error_response(err),
+    }
+}
+
+pub(super) async fn notify_manual_reopen(state: &AppState, project: &Project, issue: &Issue) {
+    if !project.muted
+        && project.orphaned_at.is_none()
+        && let Err(error) = crate::alertmanager::notify(state, project, issue, "regression").await
+    {
+        tracing::warn!(%error, issue_id = %issue.id, channel = "alertmanager", "notification delivery failed");
     }
 }
 

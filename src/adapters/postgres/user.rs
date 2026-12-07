@@ -5,7 +5,7 @@ use crate::adapters::retry::retry_write;
 use crate::config::WritePolicy;
 use crate::domain::{AuthProvider, Id, InstanceRole, Timestamp, User, UserStatus};
 use crate::error::{Error, Result};
-use crate::ports::{NewUser, UserRepository, UserUpdate};
+use crate::ports::{AccountCreation, DirectoryUser, NewUser, UserRepository, UserUpdate};
 use async_trait::async_trait;
 use sqlx::{FromRow, Postgres, QueryBuilder};
 
@@ -69,13 +69,18 @@ const SELECT_USER: &str = "SELECT id, email, display_name, password_hash, instan
 #[async_trait]
 impl UserRepository for PgUserRepository {
     async fn create(&self, new: NewUser) -> Result<User> {
-        self.create_account(new, false).await
+        self.create_account(new, AccountCreation::Regular).await
+    }
+    async fn create_without_team_admin_grant(&self, new: NewUser) -> Result<User> {
+        self.create_account(new, AccountCreation::RejectTeamAdminGrant)
+            .await
     }
     async fn create_initial_owner(&self, new: NewUser) -> Result<User> {
         if new.instance_role != InstanceRole::Owner {
             return Err(Error::validation("initial account must be an owner"));
         }
-        self.create_account(new, true).await
+        self.create_account(new, AccountCreation::InitialOwner)
+            .await
     }
 
     async fn find_by_id(&self, id: Id) -> Result<Option<User>> {
@@ -204,6 +209,24 @@ impl UserRepository for PgUserRepository {
         rows.into_iter().map(UserRow::into_domain).collect()
     }
 
+    async fn directory_page(&self, limit: i64, offset: i64) -> Result<Vec<DirectoryUser>> {
+        let rows = sqlx::query_as::<_, (Id, String, String)>(
+            "SELECT id, email, display_name FROM users ORDER BY email COLLATE \"C\" LIMIT $1 OFFSET $2",
+        )
+        .bind(limit)
+        .bind(offset)
+        .fetch_all(&self.db)
+        .await?;
+        Ok(rows
+            .into_iter()
+            .map(|(id, email, display_name)| DirectoryUser {
+                id,
+                email,
+                display_name,
+            })
+            .collect())
+    }
+
     async fn delete(&self, id: Id) -> Result<()> {
         retry_write(&WritePolicy::default(), "user delete", || async {
             let mut tx = self.db.begin().await?;
@@ -314,7 +337,7 @@ impl UserRepository for PgUserRepository {
 }
 
 impl PgUserRepository {
-    async fn create_account(&self, new: NewUser, initial_owner: bool) -> Result<User> {
+    async fn create_account(&self, new: NewUser, creation: AccountCreation) -> Result<User> {
         let id = Id::new_v4();
         let now = now();
 
@@ -323,7 +346,22 @@ impl PgUserRepository {
             "create user with default teams",
             || async {
                 let mut tx = self.db.begin().await?;
-                if initial_owner {
+                if creation == AccountCreation::RejectTeamAdminGrant {
+                    sqlx::query("LOCK TABLE team_member_grants IN SHARE MODE")
+                        .execute(&mut *tx)
+                        .await?;
+                    let granted: bool = sqlx::query_scalar(
+                        "SELECT EXISTS(SELECT 1 FROM team_member_grants \
+                         WHERE email = $1 AND role = 'admin')",
+                    )
+                    .bind(new.email.to_lowercase())
+                    .fetch_one(&mut *tx)
+                    .await?;
+                    if granted {
+                        return Err(Error::Forbidden("email grants team Admin access".into()));
+                    }
+                }
+                if creation == AccountCreation::InitialOwner {
                     sqlx::query("SELECT id FROM service_settings WHERE id = 1 FOR UPDATE")
                         .execute(&mut *tx)
                         .await?;

@@ -2,6 +2,7 @@
 
 pub mod clock;
 pub(crate) mod config_sync;
+pub(crate) mod issuance_policy;
 pub mod mailer;
 pub mod postgres;
 pub(crate) mod retry;

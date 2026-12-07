@@ -14,7 +14,9 @@ use super::{Db, begin_write, retry_write};
 use crate::config::WritePolicy;
 use crate::domain::{Id, Issue, IssueStatus, MuteSpec, Timestamp};
 use crate::error::{Error, Result};
-use crate::ports::{IssueFilter, IssueRepository, IssueSort, IssueUpsert, UpsertOutcome};
+use crate::ports::{
+    IssueFilter, IssueRepository, IssueSort, IssueTriage, IssueUpsert, TriageOutcome, UpsertOutcome,
+};
 use async_trait::async_trait;
 use sqlx::Row;
 use std::collections::HashMap;
@@ -410,6 +412,55 @@ impl IssueRepository for SqliteIssueRepository {
         }
     }
 
+    async fn triage_scoped(
+        &self,
+        project_id: Id,
+        owning_team: Option<Id>,
+        issue_id: Id,
+        triage: IssueTriage,
+        now: Timestamp,
+    ) -> Result<TriageOutcome> {
+        let may_reopen = matches!(triage, IssueTriage::Unresolve);
+        let fields = triage.fields(now);
+        retry_write(&self.write, "triage scoped issue", || async {
+            let mut tx = super::write::begin_write(&self.db).await?;
+            super::require_writable_project(&mut tx, project_id, owning_team).await?;
+            let reopened = if may_reopen {
+                let status: String =
+                    sqlx::query_scalar("SELECT status FROM issues WHERE id = ? AND project_id = ?")
+                        .bind(issue_id.to_string())
+                        .bind(project_id.to_string())
+                        .fetch_optional(&mut *tx)
+                        .await?
+                        .ok_or_else(|| Error::not_found("issue"))?;
+                status != IssueStatus::Unresolved.as_str()
+            } else {
+                false
+            };
+            let sql = format!(
+                "UPDATE issues SET status = ?, muted_at = ?, muted_until = ?,
+                 mute_threshold = ?, mute_window_seconds = ?, updated_at = ?
+                 WHERE id = ? AND project_id = ? RETURNING {ISSUE_COLS}"
+            );
+            let row = sqlx::query(sqlx::AssertSqlSafe(&*sql))
+                .bind(fields.status.as_str())
+                .bind(fields.muted_at.map(|value| value.to_rfc3339()))
+                .bind(fields.muted_until.map(|value| value.to_rfc3339()))
+                .bind(fields.mute_threshold)
+                .bind(fields.mute_window_seconds)
+                .bind(now.to_rfc3339())
+                .bind(issue_id.to_string())
+                .bind(project_id.to_string())
+                .fetch_optional(&mut *tx)
+                .await?
+                .ok_or_else(|| Error::not_found("issue"))?;
+            let issue = row_to_issue(&row)?;
+            tx.commit().await?;
+            Ok(TriageOutcome { issue, reopened })
+        })
+        .await
+    }
+
     async fn clear_expired_mutes(&self, now: Timestamp) -> Result<u64> {
         // Time-based mutes only (muted_until set & passed). Event-rate mutes
         // (muted_until NULL) are resurfaced by ingestion, never here.
@@ -438,6 +489,12 @@ impl IssueRepository for SqliteIssueRepository {
 
         let mut sql = format!("SELECT {ISSUE_COLS} FROM issues WHERE project_id = ?");
         let mut binds = vec![project_id.to_string()];
+        if let Some(team_id) = filter.owning_team {
+            sql.push_str(
+                " AND EXISTS (SELECT 1 FROM projects WHERE id = issues.project_id AND team_id = ?)",
+            );
+            binds.push(team_id.to_string());
+        }
         let exact = [
             ("status", filter.status.map(|s| s.as_str().to_string())),
             ("level", filter.level),
@@ -462,7 +519,7 @@ impl IssueRepository for SqliteIssueRepository {
             IssueSort::LastSeen => "last_seen DESC",
             IssueSort::EventCount => "event_count DESC, last_seen DESC",
         };
-        sql.push_str(&format!(" ORDER BY {order_by} LIMIT ? OFFSET ?"));
+        sql.push_str(&format!(" ORDER BY {order_by}, id DESC LIMIT ? OFFSET ?"));
 
         let mut query = sqlx::query(sqlx::AssertSqlSafe(&*sql));
         for value in binds {

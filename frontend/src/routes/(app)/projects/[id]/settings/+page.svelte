@@ -4,6 +4,7 @@
   import { untrack } from 'svelte';
   import { goto, invalidateAll } from '$app/navigation';
   import { projects, errorMessage, type TagMuteRule } from '$lib/api';
+  import type { PublicApiTokenSettings } from '$lib/api/public-api';
   import { reportUnexpected } from '$lib/report';
   import * as Card from '$lib/components/ui/card';
   import { Button } from '$lib/components/ui/button';
@@ -15,6 +16,8 @@
   import AlertmanagerTest from '$lib/components/alertmanager-test.svelte';
   import AlertmanagerSeverityControl from '$lib/components/alertmanager-severity-control.svelte';
   import AlertmanagerIntervalControl from '$lib/components/alertmanager-interval-control.svelte';
+  import ApiTokens from '$lib/components/api-tokens.svelte';
+  import ManagedConfigBanner from '$lib/components/managed-config-banner.svelte';
   import PageTitle from '$lib/components/page-title.svelte';
   import type { PageData } from './$types';
   import { cn } from '$lib/utils';
@@ -29,6 +32,7 @@
   // the parent layout load (fetched once on project open); mutations update
   // local state and `invalidateAll()` re-runs that load.
   let { data }: { data: PageData } = $props();
+  let apiTokenSettings = $state<PublicApiTokenSettings | null>(null);
 
   // The project comes from the parent layout load; mutations call
   // `invalidateAll()`, which re-runs that load and flows back through here.
@@ -210,10 +214,12 @@
 </script>
 
 <PageTitle title={`${project.name} · ${$t('settings')}`} />
-<div class="flex flex-col gap-6" class:configuration-managed={projectsManaged}>
-  {#if projectsManaged}<p class="configuration-notice text-muted-foreground text-sm">
-      {$t('managed_by_configuration')}
-    </p>{/if}
+<div class="managed-config-area flex flex-col gap-6">
+  <ManagedConfigBanner
+    projectSource={data.telemetry?.project_management_source}
+    publicApiEnabled={apiTokenSettings?.enabled}
+    apiPolicySource={apiTokenSettings?.policy_source}
+  />
 
   <div class="flex flex-col gap-6">
     {#key project.id}
@@ -244,7 +250,11 @@
           >{$t('project_name_and_event_retention_by_count_and_age')}</Card.Description
         >
       </Card.Header>
-      <form onsubmit={saveGeneral} class="contents">
+      <form
+        onsubmit={saveGeneral}
+        class="contents"
+        data-managed-readonly={projectsManaged || undefined}
+      >
         <Card.Content class="space-y-4">
           <div class="space-y-2">
             <label for="name" class="text-sm font-medium">{$t('name')}</label>
@@ -338,6 +348,7 @@
         <form
           onsubmit={saveWebhook}
           class={cn('space-y-2', !webhooksEnabled && 'opacity-50 grayscale')}
+          data-managed-readonly={projectsManaged || undefined}
         >
           {#if !webhooksEnabled}
             <Badge variant="disabled">{$t('disabled')}</Badge>
@@ -472,6 +483,14 @@
       </Card.Content>
     </Card.Root>
 
+    {#key project.id}
+      <ApiTokens
+        scope={{ kind: 'project', slug: project.id }}
+        admin={isAdmin}
+        onSettingsChange={(settings) => (apiTokenSettings = settings)}
+      />
+    {/key}
+
     <!-- Danger zone (admin only) -->
     {#if canEdit}
       <!-- Danger zone -->
@@ -493,26 +512,3 @@
 
   <TagMuteRuleDialog bind:open={ruleDialogOpen} projectId={project.id} onCreated={onRuleCreated} />
 </div>
-
-<style>
-  .configuration-managed :global(:disabled) {
-    pointer-events: auto;
-  }
-  .configuration-managed:has(:global(:disabled:hover)) .configuration-notice {
-    color: var(--primary);
-    animation: configuration-glow 1s ease-in-out infinite alternate;
-  }
-  @keyframes configuration-glow {
-    from {
-      opacity: 0.6;
-    }
-    to {
-      opacity: 1;
-    }
-  }
-  @media (prefers-reduced-motion: reduce) {
-    .configuration-managed:has(:global(:disabled:hover)) .configuration-notice {
-      animation: none;
-    }
-  }
-</style>

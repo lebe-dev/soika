@@ -48,6 +48,8 @@ pub enum IssueSort {
 /// match on title/culprit.
 #[derive(Debug, Clone, Default)]
 pub struct IssueFilter {
+    /// Require the project to belong to this team when the page is read.
+    pub owning_team: Option<Id>,
     pub status: Option<IssueStatus>,
     /// Exact-match severity level (`error`, `warning`, ...); free-form per Sentry.
     pub level: Option<String>,
@@ -60,6 +62,55 @@ pub struct IssueFilter {
     pub offset: Option<i64>,
     /// Result ordering; `Default` yields [`IssueSort::LastSeen`].
     pub sort: IssueSort,
+}
+
+pub enum IssueTriage {
+    Resolve,
+    Unresolve,
+    Mute(MuteSpec),
+}
+
+pub struct TriageOutcome {
+    pub issue: Issue,
+    pub reopened: bool,
+}
+
+pub(crate) struct IssueTriageFields {
+    pub status: IssueStatus,
+    pub muted_at: Option<Timestamp>,
+    pub muted_until: Option<Timestamp>,
+    pub mute_threshold: Option<i64>,
+    pub mute_window_seconds: Option<i64>,
+}
+
+impl IssueTriage {
+    pub(crate) fn fields(self, now: Timestamp) -> IssueTriageFields {
+        let (status, muted_at, muted_until, mute_threshold, mute_window_seconds) = match self {
+            Self::Resolve => (IssueStatus::Resolved, None, None, None, None),
+            Self::Unresolve => (IssueStatus::Unresolved, None, None, None, None),
+            Self::Mute(MuteSpec::Forever) => (IssueStatus::Muted, Some(now), None, None, None),
+            Self::Mute(MuteSpec::Until(until)) => {
+                (IssueStatus::Muted, Some(now), Some(until), None, None)
+            }
+            Self::Mute(MuteSpec::EventRate {
+                threshold,
+                window_seconds,
+            }) => (
+                IssueStatus::Muted,
+                Some(now),
+                None,
+                Some(threshold),
+                Some(window_seconds),
+            ),
+        };
+        IssueTriageFields {
+            status,
+            muted_at,
+            muted_until,
+            mute_threshold,
+            mute_window_seconds,
+        }
+    }
 }
 
 /// CRUD + grouping/ingestion queries for issues.
@@ -90,6 +141,16 @@ pub trait IssueRepository: Send + Sync {
     /// Sets the status to [`IssueStatus::Muted`] and persists the period/rate
     /// columns from `spec`; a [`MuteSpec::Forever`] leaves them all `NULL`.
     async fn mute(&self, issue_id: Id, spec: MuteSpec, now: Timestamp) -> Result<Issue>;
+
+    /// Triage within an enabled project, optionally scoped to its current owning team.
+    async fn triage_scoped(
+        &self,
+        project_id: Id,
+        owning_team: Option<Id>,
+        issue_id: Id,
+        triage: IssueTriage,
+        now: Timestamp,
+    ) -> Result<TriageOutcome>;
 
     /// Auto-unmute every issue whose time-based mute (`muted_until`) has passed
     /// `now`, flipping it back to [`IssueStatus::Unresolved`] and clearing its
