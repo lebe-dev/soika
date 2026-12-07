@@ -6,7 +6,7 @@ scheduler, ingestion rate limiter, and login lockout are per process. Configure
 `strategy` to change the Kubernetes Deployment strategy. A rolling update can
 briefly run multiple processes; use `maxSurge: 0` to avoid overlap. The application runs
 the selected database's migrations at startup; no migration Job is needed.
-Chart version: `0.3.8`. Default application image: `tinyops/soika:0.12.0`.
+Chart version: `0.4.0`. Default application image: `tinyops/soika:0.12.0`.
 
 ## Publishing
 
@@ -187,6 +187,27 @@ SSO-вход. Без OAuth новые пользователи не смогут
 от массового удаления нет. Смена slug означает новый проект и новый DSN.
 
 Подробности: [Configuration as code](../docs/OPERATIONS.md#configuration-as-code-gitops).
+
+## Public API and MCP
+
+`PUBLIC_API_ENABLED` defaults to `"false"`; while disabled, `/api/v1` and token
+endpoints return HTTP 404. Set it to `"true"` to enable the public API and token
+lifecycle operations. `MCP_ENABLED` also defaults to `"false"` and requires
+`PUBLIC_API_ENABLED="true"`: when either flag is off, `/api/mcp` returns HTTP
+404. `PUBLIC_API_POLICY_SOURCE` selects where token issuance policies live:
+`ui` (default, database) or `yaml` (the `public_api` section of `CONFIG_PATH`).
+
+```yaml
+envs:
+  - name: PUBLIC_API_ENABLED
+    value: "true"
+  - name: MCP_ENABLED
+    value: "true"
+```
+
+See [public API deployment](../docs/OPERATIONS.md#public-api-deployment) and
+[connect an MCP client](../docs/OPERATIONS.md#connect-an-mcp-client) for tokens,
+permissions and client setup.
 
 ## Notifications
 

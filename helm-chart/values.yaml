@@ -28,6 +28,9 @@ envs:
   # Token issuance policy source. Use ui or yaml.
   - name: PUBLIC_API_POLICY_SOURCE
     value: "ui"
+  # Enable the MCP endpoint at /api/mcp; requires PUBLIC_API_ENABLED=true.
+  - name: MCP_ENABLED
+    value: "false"
   # Enable Alertmanager delivery and refresh.
   - name: NOTIFICATIONS_ALERTMANAGER_ENABLED
     value: "false"
