@@ -2,6 +2,7 @@
   import { invalidateAll } from '$app/navigation';
   import { t } from '$lib/i18n';
   import { issues, errorMessage, type MuteSchedule } from '$lib/api';
+  import { completeClockTime, maskClockTime, parseClockTime } from '$lib/time-input';
   import { Button } from '$lib/components/ui/button';
   import { Input } from '$lib/components/ui/input';
   import * as Dialog from '$lib/components/ui/dialog';
@@ -38,18 +39,11 @@
     return `${String(Math.floor(value / 60)).padStart(2, '0')}:${String(value % 60).padStart(2, '0')}`;
   }
 
-  function parseMinute(value: string): number | null {
-    if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(value)) return null;
-    const [hours, minutes] = value.split(':').map(Number);
-    return hours * 60 + minutes;
-  }
-
-  // Text input keeps the dialog on a 24-hour clock: native time inputs render
-  // as AM/PM whenever the browser locale uses a 12-hour clock.
-  function maskTime(value: string): string {
-    const digits = value.replace(/\D/g, '').slice(0, 4);
-    return digits.length <= 2 ? digits : `${digits.slice(0, 2)}:${digits.slice(2)}`;
-  }
+  const startMinute = $derived(parseClockTime(start));
+  const endMinute = $derived(parseClockTime(end));
+  const timesValid = $derived(
+    startMinute !== null && endMinute !== null && startMinute !== endMinute
+  );
 
   const zones =
     typeof Intl.supportedValuesOf === 'function' ? Intl.supportedValuesOf('timeZone') : [];
@@ -67,8 +61,6 @@
 
   async function save(event: SubmitEvent) {
     event.preventDefault();
-    const startMinute = parseMinute(start);
-    const endMinute = parseMinute(end);
     if (startMinute === null || endMinute === null || startMinute === endMinute) {
       error = $t('schedule_invalid_times');
       return;
@@ -130,7 +122,9 @@
             placeholder="HH:MM"
             maxlength={5}
             bind:value={start}
-            oninput={(event) => (start = maskTime(event.currentTarget.value))}
+            oninput={(event) => (start = maskClockTime(event.currentTarget.value))}
+            onblur={() => (start = completeClockTime(start))}
+            aria-invalid={startMinute === null}
             required
             disabled={saving}
           />
@@ -146,7 +140,9 @@
             placeholder="HH:MM"
             maxlength={5}
             bind:value={end}
-            oninput={(event) => (end = maskTime(event.currentTarget.value))}
+            oninput={(event) => (end = maskClockTime(event.currentTarget.value))}
+            onblur={() => (end = completeClockTime(end))}
+            aria-invalid={endMinute === null}
             required
             disabled={saving}
           />
@@ -167,7 +163,11 @@
         </datalist>
         <p class="text-muted-foreground text-xs">{$t('schedule_timezone_hint')}</p>
       </div>
-      {#if error}<p class="text-destructive text-sm" role="alert">{error}</p>{/if}
+      {#if !timesValid}
+        <p class="text-destructive text-sm" role="alert">{$t('schedule_invalid_times')}</p>
+      {:else if error}
+        <p class="text-destructive text-sm" role="alert">{error}</p>
+      {/if}
       <Dialog.Footer>
         {#if schedule}<Button type="button" variant="destructive" disabled={saving} onclick={remove}
             >{$t('schedule_remove')}</Button
@@ -175,7 +175,7 @@
         <Button type="button" variant="outline" disabled={saving} onclick={() => (open = false)}
           >{$t('cancel')}</Button
         >
-        <Button type="submit" disabled={saving}>{$t('save')}</Button>
+        <Button type="submit" disabled={saving || !timesValid}>{$t('save')}</Button>
       </Dialog.Footer>
     </form>
   </Dialog.Content>
