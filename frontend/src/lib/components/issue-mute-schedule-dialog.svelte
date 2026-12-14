@@ -44,6 +44,13 @@
     return hours * 60 + minutes;
   }
 
+  // Text input keeps the dialog on a 24-hour clock: native time inputs render
+  // as AM/PM whenever the browser locale uses a 12-hour clock.
+  function maskTime(value: string): string {
+    const digits = value.replace(/\D/g, '').slice(0, 4);
+    return digits.length <= 2 ? digits : `${digits.slice(0, 2)}:${digits.slice(2)}`;
+  }
+
   const zones =
     typeof Intl.supportedValuesOf === 'function' ? Intl.supportedValuesOf('timeZone') : [];
 
@@ -114,11 +121,35 @@
       <div class="grid grid-cols-2 gap-3">
         <div class="space-y-1">
           <label for="schedule-start" class="text-sm font-medium">{$t('schedule_start')}</label>
-          <Input id="schedule-start" type="time" bind:value={start} required disabled={saving} />
+          <Input
+            id="schedule-start"
+            type="text"
+            inputmode="numeric"
+            autocomplete="off"
+            spellcheck={false}
+            placeholder="HH:MM"
+            maxlength={5}
+            bind:value={start}
+            oninput={(event) => (start = maskTime(event.currentTarget.value))}
+            required
+            disabled={saving}
+          />
         </div>
         <div class="space-y-1">
           <label for="schedule-end" class="text-sm font-medium">{$t('schedule_end')}</label>
-          <Input id="schedule-end" type="time" bind:value={end} required disabled={saving} />
+          <Input
+            id="schedule-end"
+            type="text"
+            inputmode="numeric"
+            autocomplete="off"
+            spellcheck={false}
+            placeholder="HH:MM"
+            maxlength={5}
+            bind:value={end}
+            oninput={(event) => (end = maskTime(event.currentTarget.value))}
+            required
+            disabled={saving}
+          />
         </div>
       </div>
       <div class="space-y-1">

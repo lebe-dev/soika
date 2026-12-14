@@ -344,13 +344,16 @@
       </div>
 
       {#if data.issue.mute_schedule}
-        <p class="text-muted-foreground text-sm">
-          {$t('schedule_daily')}: {formatMinute(data.issue.mute_schedule.start_minute)} - {formatMinute(
-            data.issue.mute_schedule.end_minute
-          )}
-          {data.issue.mute_schedule.timezone} · {$t(
-            data.issue.mute_schedule.active ? 'schedule_active' : 'schedule_inactive'
-          )}
+        <p class="text-muted-foreground flex items-center gap-1.5 text-sm">
+          <VolumeX class="size-3.5 shrink-0" aria-hidden="true" />
+          <span>
+            {$t('schedule_daily')}: {formatMinute(data.issue.mute_schedule.start_minute)} - {formatMinute(
+              data.issue.mute_schedule.end_minute
+            )}
+            {data.issue.mute_schedule.timezone} · {$t(
+              data.issue.mute_schedule.active ? 'schedule_active' : 'schedule_inactive'
+            )}
+          </span>
         </p>
       {/if}
 
