@@ -15,4 +15,4 @@
 ## 3. Issue UI
 
 - [x] 3.1 Add localized schedule controls to the issue Mute actions. Verify create, edit, remove, zone selection, active state, validation feedback, and access while a one-off mute is active.
-- [ ] 3.2 Verify the full flow with the built frontend and backend. Configure an overnight schedule, reload the issue page, and confirm that occurrences during the interval are visible and that the first eligible occurrence after it triggers one dispatch. Run backend and frontend lint and tests and build the embedded frontend.
+- [x] 3.2 Verify the full flow with the built frontend and backend. Configure an overnight schedule, reload the issue page, and confirm that occurrences during the interval are visible and that the first eligible occurrence after it triggers one dispatch. Run backend and frontend lint and tests and build the embedded frontend.
