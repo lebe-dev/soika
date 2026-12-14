@@ -1062,3 +1062,317 @@ async fn android_mapping_chunk_protocol_and_deobfuscation() {
         .unwrap();
     assert_eq!(anonymous.status(), StatusCode::UNAUTHORIZED);
 }
+
+#[tokio::test]
+async fn scheduled_mute_waits_for_first_eligible_recurrence() {
+    use soika::domain::MuteSchedule;
+    use std::sync::{Mutex, atomic::Ordering};
+    struct TestClock(Mutex<chrono::DateTime<chrono::Utc>>);
+    impl soika::ports::Clock for TestClock {
+        fn now(&self) -> chrono::DateTime<chrono::Utc> {
+            *self.0.lock().unwrap()
+        }
+    }
+    let (url, count) = spawn_counting_webhook().await;
+    let mut app = TestApp::spawn_with_webhook(url).await;
+    let clock = Arc::new(TestClock(Mutex::new(
+        chrono::DateTime::parse_from_rfc3339("2026-01-01T21:00:00Z")
+            .unwrap()
+            .with_timezone(&chrono::Utc),
+    )));
+    app.state.clock = clock.clone();
+    app.router = router::build(app.state.clone());
+    let send = |id: &'static str| async {
+        app.post(
+            &app.store_uri(),
+            &[("x-sentry-auth", &sentry_auth(DSN_KEY))],
+            serde_json::to_vec(&sample_event(id)).unwrap(),
+        )
+        .await
+        .0
+    };
+    assert_eq!(
+        send("00000000000040000000000000000001").await,
+        StatusCode::OK
+    );
+    assert_eq!(wait_for_count(&count, 1).await, 1);
+    let issue = app
+        .state
+        .issues
+        .list(app.project.id, IssueFilter::default())
+        .await
+        .unwrap()
+        .remove(0);
+    app.state
+        .issues
+        .save_mute_schedule(
+            issue.id,
+            &MuteSchedule::new(22 * 60, 9 * 60, "UTC").unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        send("00000000000040000000000000000007").await,
+        StatusCode::OK
+    );
+    assert_eq!(
+        count.load(Ordering::SeqCst),
+        1,
+        "without an occurrence in the window there is no schedule notification"
+    );
+    *clock.0.lock().unwrap() += chrono::Duration::hours(2);
+    assert_eq!(
+        send("00000000000040000000000000000001").await,
+        StatusCode::OK
+    );
+    assert_eq!(app.event_count().await, 2);
+    assert!(
+        !app.state
+            .issues
+            .get_mute_schedule(issue.id)
+            .await
+            .unwrap()
+            .unwrap()
+            .pending
+    );
+    assert_eq!(
+        send("00000000000040000000000000000002").await,
+        StatusCode::OK
+    );
+    assert_eq!(app.event_count().await, 3);
+    assert_eq!(count.load(Ordering::SeqCst), 1);
+    assert!(
+        app.state
+            .issues
+            .get_mute_schedule(issue.id)
+            .await
+            .unwrap()
+            .unwrap()
+            .pending
+    );
+    *clock.0.lock().unwrap() += chrono::Duration::hours(11);
+    assert_eq!(
+        send("00000000000040000000000000000002").await,
+        StatusCode::OK
+    );
+    assert_eq!(app.event_count().await, 3);
+    assert!(
+        app.state
+            .issues
+            .get_mute_schedule(issue.id)
+            .await
+            .unwrap()
+            .unwrap()
+            .pending
+    );
+    app.state
+        .mute_rules
+        .create(NewTagMuteRule {
+            project_id: app.project.id,
+            name: None,
+            created_by: None,
+            tags: vec![TagMatch {
+                key: "env".into(),
+                value: "staging".into(),
+            }],
+        })
+        .await
+        .unwrap();
+    let mut muted = sample_event("00000000000040000000000000000005");
+    muted["tags"] = json!({"env": "staging"});
+    assert_eq!(
+        app.post(
+            &app.store_uri(),
+            &[("x-sentry-auth", &sentry_auth(DSN_KEY))],
+            serde_json::to_vec(&muted).unwrap()
+        )
+        .await
+        .0,
+        StatusCode::OK
+    );
+    assert!(
+        app.state
+            .issues
+            .get_mute_schedule(issue.id)
+            .await
+            .unwrap()
+            .unwrap()
+            .pending
+    );
+    let (a, b) = tokio::join!(
+        send("00000000000040000000000000000003"),
+        send("00000000000040000000000000000006")
+    );
+    assert_eq!((a, b), (StatusCode::OK, StatusCode::OK));
+    assert_eq!(wait_for_count(&count, 2).await, 2);
+    assert!(
+        !app.state
+            .issues
+            .get_mute_schedule(issue.id)
+            .await
+            .unwrap()
+            .unwrap()
+            .pending
+    );
+    assert_eq!(
+        send("00000000000040000000000000000004").await,
+        StatusCode::OK
+    );
+    assert_eq!(count.load(Ordering::SeqCst), 2);
+}
+
+#[tokio::test]
+async fn concurrent_duplicate_event_id_is_recorded_once() {
+    let app = TestApp::spawn().await;
+    let id = "11111111111141111111111111111111";
+    let body = serde_json::to_vec(&sample_event(id)).unwrap();
+    let headers = [("x-sentry-auth", sentry_auth(DSN_KEY))];
+    let headers = [(headers[0].0, headers[0].1.as_str())];
+    let uri = app.store_uri();
+    let (a, b) = tokio::join!(
+        app.post(&uri, &headers, body.clone()),
+        app.post(&uri, &headers, body)
+    );
+    assert_eq!((a.0, b.0), (StatusCode::OK, StatusCode::OK));
+    assert_eq!(app.event_count().await, 1);
+    let issue = app
+        .state
+        .issues
+        .list(app.project.id, IssueFilter::default())
+        .await
+        .unwrap()
+        .remove(0);
+    assert_eq!(issue.event_count, 1);
+}
+
+#[tokio::test]
+async fn scheduled_pending_survives_mutes_and_shares_regression_dispatch() {
+    use soika::domain::{MuteSchedule, MuteSpec};
+    use soika::ports::ProjectUpdate;
+    use std::sync::{Mutex, atomic::Ordering};
+    struct TestClock(Mutex<chrono::DateTime<chrono::Utc>>);
+    impl soika::ports::Clock for TestClock {
+        fn now(&self) -> chrono::DateTime<chrono::Utc> {
+            *self.0.lock().unwrap()
+        }
+    }
+    let (url, count) = spawn_counting_webhook().await;
+    let mut app = TestApp::spawn_with_webhook(url).await;
+    let clock = Arc::new(TestClock(Mutex::new(
+        chrono::DateTime::parse_from_rfc3339("2026-01-01T21:00:00Z")
+            .unwrap()
+            .with_timezone(&chrono::Utc),
+    )));
+    app.state.clock = clock.clone();
+    app.router = router::build(app.state.clone());
+    let send = |id: &'static str| async {
+        app.post(
+            &app.store_uri(),
+            &[("x-sentry-auth", &sentry_auth(DSN_KEY))],
+            serde_json::to_vec(&sample_event(id)).unwrap(),
+        )
+        .await
+        .0
+    };
+    assert_eq!(
+        send("10000000000040000000000000000001").await,
+        StatusCode::OK
+    );
+    assert_eq!(wait_for_count(&count, 1).await, 1);
+    let issue = app
+        .state
+        .issues
+        .list(app.project.id, IssueFilter::default())
+        .await
+        .unwrap()
+        .remove(0);
+    app.state
+        .issues
+        .save_mute_schedule(issue.id, &MuteSchedule::new(1320, 540, "UTC").unwrap())
+        .await
+        .unwrap();
+    *clock.0.lock().unwrap() += chrono::Duration::hours(2);
+    assert_eq!(
+        send("10000000000040000000000000000002").await,
+        StatusCode::OK
+    );
+    *clock.0.lock().unwrap() += chrono::Duration::hours(11);
+    app.state
+        .projects
+        .update(
+            app.project.id,
+            ProjectUpdate {
+                muted: Some(true),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        send("10000000000040000000000000000003").await,
+        StatusCode::OK
+    );
+    assert!(
+        app.state
+            .issues
+            .get_mute_schedule(issue.id)
+            .await
+            .unwrap()
+            .unwrap()
+            .pending
+    );
+    app.state
+        .projects
+        .update(
+            app.project.id,
+            ProjectUpdate {
+                muted: Some(false),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    app.state
+        .issues
+        .mute(issue.id, MuteSpec::Forever, app.state.clock.now())
+        .await
+        .unwrap();
+    assert_eq!(
+        send("10000000000040000000000000000004").await,
+        StatusCode::OK
+    );
+    assert!(
+        app.state
+            .issues
+            .get_mute_schedule(issue.id)
+            .await
+            .unwrap()
+            .unwrap()
+            .pending
+    );
+    assert_eq!(count.load(Ordering::SeqCst), 1);
+    app.state
+        .issues
+        .set_status(issue.id, IssueStatus::Resolved)
+        .await
+        .unwrap();
+    assert_eq!(
+        send("10000000000040000000000000000005").await,
+        StatusCode::OK
+    );
+    assert_eq!(wait_for_count(&count, 2).await, 2);
+    assert!(
+        !app.state
+            .issues
+            .get_mute_schedule(issue.id)
+            .await
+            .unwrap()
+            .unwrap()
+            .pending
+    );
+    assert_eq!(
+        send("10000000000040000000000000000006").await,
+        StatusCode::OK
+    );
+    assert_eq!(count.load(Ordering::SeqCst), 2);
+}

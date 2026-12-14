@@ -12,15 +12,36 @@
 
 use super::{Db, begin_write, retry_write};
 use crate::config::WritePolicy;
-use crate::domain::{Id, Issue, IssueStatus, MuteSpec, Timestamp};
+use crate::domain::{Id, Issue, IssueStatus, MuteSchedule, MuteSpec, Timestamp};
 use crate::error::{Error, Result};
 use crate::ports::{
-    IssueFilter, IssueRepository, IssueSort, IssueTriage, IssueUpsert, TriageOutcome, UpsertOutcome,
+    IssueFilter, IssueRepository, IssueSort, IssueTriage, IssueUpsert, StoredMuteSchedule,
+    TriageOutcome, UpsertOutcome,
 };
 use async_trait::async_trait;
 use sqlx::Row;
 use std::collections::HashMap;
 use std::str::FromStr;
+
+async fn insert_ingest_event(
+    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+    issue: &Issue,
+    event: &crate::ports::NewEvent,
+) -> Result<crate::domain::Event> {
+    let id = Id::new_v4();
+    sqlx::query("INSERT INTO events (id, event_id, issue_id, project_id, payload, received_at) VALUES (?, ?, ?, ?, ?, ?)")
+        .bind(id.to_string()).bind(&event.event_id).bind(issue.id.to_string())
+        .bind(event.project_id.to_string()).bind(serde_json::to_string(&event.payload)?)
+        .bind(event.received_at.to_rfc3339()).execute(&mut **tx).await?;
+    Ok(crate::domain::Event {
+        id,
+        event_id: event.event_id.clone(),
+        issue_id: issue.id,
+        project_id: event.project_id,
+        payload: event.payload.clone(),
+        received_at: event.received_at,
+    })
+}
 
 #[derive(Clone)]
 pub struct SqliteIssueRepository {
@@ -47,11 +68,38 @@ impl SqliteIssueRepository {
     /// read-then-write in a single `BEGIN IMMEDIATE` transaction, so
     /// [`retry_write`] can simply re-run it on a lock conflict.
     async fn upsert_once(&self, upsert: &IssueUpsert) -> Result<UpsertOutcome> {
-        // The read-then-write must be consistent under concurrent ingestion of
-        // the same fingerprint, and it must announce itself as a writer: a
-        // deferred `BEGIN` would start as a reader and fail outright (SQLITE_BUSY,
-        // busy_timeout not applicable) when it later tried to upgrade.
         let mut tx = begin_write(&self.db).await?;
+        let outcome = Self::upsert_on(&mut tx, upsert).await?;
+        tx.commit().await?;
+        Ok(outcome)
+    }
+
+    async fn ingest_once(
+        &self,
+        upsert: &IssueUpsert,
+        event: &crate::ports::NewEvent,
+    ) -> Result<Option<(UpsertOutcome, crate::domain::Event)>> {
+        let mut tx = begin_write(&self.db).await?;
+        let duplicate: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM events WHERE project_id = ? AND event_id = ?)",
+        )
+        .bind(upsert.project_id.to_string())
+        .bind(&event.event_id)
+        .fetch_one(&mut *tx)
+        .await?;
+        if duplicate {
+            return Ok(None);
+        }
+        let outcome = Self::upsert_on(&mut tx, upsert).await?;
+        let stored = insert_ingest_event(&mut tx, &outcome.issue, event).await?;
+        tx.commit().await?;
+        Ok(Some((outcome, stored)))
+    }
+
+    async fn upsert_on(
+        tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+        upsert: &IssueUpsert,
+    ) -> Result<UpsertOutcome> {
         let seen = upsert.seen_at.to_rfc3339();
 
         let existing_sql =
@@ -59,24 +107,17 @@ impl SqliteIssueRepository {
         let existing = sqlx::query(sqlx::AssertSqlSafe(&*existing_sql))
             .bind(upsert.project_id.to_string())
             .bind(&upsert.fingerprint)
-            .fetch_optional(&mut *tx)
+            .fetch_optional(&mut **tx)
             .await?;
 
         if let Some(row) = existing {
             let current = row_to_issue(&row)?;
             let is_regression = current.status == IssueStatus::Resolved;
-            // A regression flips resolved → unresolved; muted stays muted so it
-            // keeps suppressing notifications. last_seen always advances.
             let new_status = if is_regression {
                 IssueStatus::Unresolved
             } else {
                 current.status
             };
-            // Refresh the title on every event. It is a stable, parameterized
-            // form (volatile tokens masked to <int>/<uuid>/<id>), so this is
-            // idempotent within a group AND self-heals issues whose title was
-            // frozen from an early raw sample. culprit/level/environment/release
-            // stay untouched — those keep the first-observed values by design.
             let update_sql = format!(
                 "UPDATE issues SET \
                     max_event_severity = MAX(max_event_severity, ?), \
@@ -96,10 +137,9 @@ impl SqliteIssueRepository {
                 .bind(&seen)
                 .bind(&seen)
                 .bind(current.id.to_string())
-                .fetch_one(&mut *tx)
+                .fetch_one(&mut **tx)
                 .await?;
             let issue = row_to_issue(&updated_row)?;
-            tx.commit().await?;
             return Ok(UpsertOutcome {
                 issue,
                 is_new: false,
@@ -107,14 +147,7 @@ impl SqliteIssueRepository {
             });
         }
 
-        // New fingerprint → brand-new unresolved issue (new-issue notice).
-        // environment/release are set here on first sight only; the UPDATE branch
-        // above intentionally leaves them (and culprit/level) untouched so an
-        // issue keeps the values from when it was first observed.
-        // The short id is allocated only here, on the rare new-issue path, and on
-        // the transaction's own connection (no second pooled connection, which
-        // the single-connection test pool could not provide).
-        let short_id = super::unique_short_id_on(&mut tx, "issues").await?;
+        let short_id = super::unique_short_id_on(tx, "issues").await?;
         let id = Id::new_v4();
         let insert_sql = format!(
             "INSERT INTO issues \
@@ -141,10 +174,9 @@ impl SqliteIssueRepository {
             .bind(crate::domain::notifications::event_severity_rank(
                 upsert.level.as_deref(),
             ))
-            .fetch_one(&mut *tx)
+            .fetch_one(&mut **tx)
             .await?;
         let issue = row_to_issue(&inserted)?;
-        tx.commit().await?;
         Ok(UpsertOutcome {
             issue,
             is_new: true,
@@ -312,6 +344,72 @@ fn parse_ts_opt(s: Option<String>) -> Result<Option<Timestamp>> {
 
 #[async_trait]
 impl IssueRepository for SqliteIssueRepository {
+    async fn ingest_atomic(
+        &self,
+        upsert: IssueUpsert,
+        event: crate::ports::NewEvent,
+    ) -> Result<Option<(UpsertOutcome, crate::domain::Event)>> {
+        retry_write(&self.write, "ingest event", || {
+            self.ingest_once(&upsert, &event)
+        })
+        .await
+    }
+
+    async fn get_mute_schedule(&self, issue_id: Id) -> Result<Option<StoredMuteSchedule>> {
+        let row = sqlx::query("SELECT start_minute, end_minute, timezone, version, pending FROM issue_mute_schedules WHERE issue_id = ?")
+            .bind(issue_id.to_string()).fetch_optional(&self.db).await?;
+        row.map(|row| {
+            let start: i64 = row.try_get("start_minute")?;
+            let end: i64 = row.try_get("end_minute")?;
+            let timezone: String = row.try_get("timezone")?;
+            let schedule = u16::try_from(start)
+                .ok()
+                .zip(u16::try_from(end).ok())
+                .and_then(|(start, end)| MuteSchedule::new(start, end, &timezone))
+                .ok_or_else(|| Error::internal("invalid stored mute schedule"))?;
+            Ok(StoredMuteSchedule {
+                schedule,
+                version: parse_id(row.try_get("version")?)?,
+                pending: row.try_get::<i64, _>("pending")? != 0,
+            })
+        })
+        .transpose()
+    }
+
+    async fn save_mute_schedule(&self, issue_id: Id, schedule: &MuteSchedule) -> Result<()> {
+        let version = Id::new_v4();
+        retry_write(&self.write, "save issue mute schedule", || async {
+            sqlx::query("INSERT INTO issue_mute_schedules (issue_id, start_minute, end_minute, timezone, version, pending) VALUES (?, ?, ?, ?, ?, 0) ON CONFLICT(issue_id) DO UPDATE SET start_minute = excluded.start_minute, end_minute = excluded.end_minute, timezone = excluded.timezone, version = excluded.version, pending = 0")
+                .bind(issue_id.to_string()).bind(i64::from(schedule.start_minute)).bind(i64::from(schedule.end_minute)).bind(schedule.timezone.to_string()).bind(version.to_string()).execute(&self.db).await?;
+            Ok(())
+        }).await
+    }
+
+    async fn delete_mute_schedule(&self, issue_id: Id) -> Result<()> {
+        retry_write(&self.write, "delete issue mute schedule", || async {
+            sqlx::query("DELETE FROM issue_mute_schedules WHERE issue_id = ?")
+                .bind(issue_id.to_string())
+                .execute(&self.db)
+                .await?;
+            Ok(())
+        })
+        .await
+    }
+
+    async fn arm_mute_schedule(&self, issue_id: Id, version: Id) -> Result<bool> {
+        retry_write(&self.write, "arm issue mute schedule", || async {
+            Ok(sqlx::query("UPDATE issue_mute_schedules SET pending = 1 WHERE issue_id = ? AND version = ? AND pending = 0")
+                .bind(issue_id.to_string()).bind(version.to_string()).execute(&self.db).await?.rows_affected() != 0)
+        }).await
+    }
+
+    async fn claim_mute_schedule(&self, issue_id: Id, version: Id) -> Result<bool> {
+        retry_write(&self.write, "claim issue mute schedule", || async {
+            Ok(sqlx::query("UPDATE issue_mute_schedules SET pending = 0 WHERE issue_id = ? AND version = ? AND pending = 1")
+                .bind(issue_id.to_string()).bind(version.to_string()).execute(&self.db).await?.rows_affected() != 0)
+        }).await
+    }
+
     async fn find_by_id(&self, id: Id) -> Result<Option<Issue>> {
         let sql = format!("SELECT {ISSUE_COLS} FROM issues WHERE id = ?");
         let row = sqlx::query(sqlx::AssertSqlSafe(&*sql))

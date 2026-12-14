@@ -17,4 +17,6 @@ pub use fingerprint::{
     culprit, culprit_from_normalized, fingerprint, fingerprint_normalized, issue_title,
     title_from_normalized,
 };
-pub use pipeline::{IngestInput, IngestOutcome, NotifyKind, ingest_normalized};
+pub use pipeline::{
+    IngestInput, IngestOutcome, NotifyKind, ingest_normalized, ingest_unique_normalized,
+};

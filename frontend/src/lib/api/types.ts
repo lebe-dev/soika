@@ -367,7 +367,18 @@ export interface CreateTagMuteRuleRequest {
 }
 
 /** `IssueDetail`: an `Issue` flattened with its latest event (GET /issues/{id}). */
+export interface MuteScheduleRequest {
+  start_minute: number;
+  end_minute: number;
+  timezone: string;
+}
+
+export interface MuteSchedule extends MuteScheduleRequest {
+  active: boolean;
+}
+
 export type IssueDetail = Issue & {
+  mute_schedule: MuteSchedule | null;
   latest_event: SoikaEvent | null;
 };
 

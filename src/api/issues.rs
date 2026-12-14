@@ -17,7 +17,7 @@ use chrono::Datelike as _;
 use serde::{Deserialize, Serialize};
 
 use crate::api::projects::{CurrentUser, error_response, require_member, resolve_project};
-use crate::domain::{Event, Id, Issue, IssueStatus, MuteSpec, Project};
+use crate::domain::{Event, Id, Issue, IssueStatus, MuteSchedule, MuteSpec, Project};
 use crate::ports::{IssueFilter, IssueSort};
 use crate::state::AppState;
 
@@ -285,18 +285,82 @@ pub async fn get(
         Err(err) => return error_response(err),
     };
 
+    let mute_schedule = match state.issues.get_mute_schedule(issue.id).await {
+        Ok(schedule) => schedule.map(|stored| MuteScheduleView {
+            start_minute: stored.schedule.start_minute,
+            end_minute: stored.schedule.end_minute,
+            timezone: stored.schedule.timezone.to_string(),
+            active: stored.schedule.is_active(state.clock.now()),
+        }),
+        Err(err) => return error_response(err),
+    };
+
     #[derive(Serialize)]
     struct IssueDetail {
         #[serde(flatten)]
         issue: IssueView,
         latest_event: Option<EventView>,
+        mute_schedule: Option<MuteScheduleView>,
     }
 
     Json(IssueDetail {
         issue: IssueView::from_issue(issue, project.slug),
         latest_event: latest,
+        mute_schedule,
     })
     .into_response()
+}
+
+#[derive(Serialize)]
+struct MuteScheduleView {
+    start_minute: u16,
+    end_minute: u16,
+    timezone: String,
+    active: bool,
+}
+
+#[derive(Deserialize)]
+pub struct MuteScheduleRequest {
+    start_minute: u16,
+    end_minute: u16,
+    timezone: String,
+}
+
+pub async fn save_mute_schedule(
+    State(state): State<AppState>,
+    CurrentUser(user): CurrentUser,
+    Path(id): Path<String>,
+    body: Result<Json<MuteScheduleRequest>, axum::extract::rejection::JsonRejection>,
+) -> Response {
+    let (issue, _) = match authorize_issue(&state, &user, &id).await {
+        Ok(pair) => pair,
+        Err(resp) => return resp,
+    };
+    let Ok(Json(req)) = body else {
+        return crate::api::projects::json_error(StatusCode::BAD_REQUEST, "invalid mute schedule");
+    };
+    let Some(schedule) = MuteSchedule::new(req.start_minute, req.end_minute, &req.timezone) else {
+        return crate::api::projects::json_error(StatusCode::BAD_REQUEST, "invalid mute schedule");
+    };
+    match state.issues.save_mute_schedule(issue.id, &schedule).await {
+        Ok(()) => StatusCode::NO_CONTENT.into_response(),
+        Err(err) => error_response(err),
+    }
+}
+
+pub async fn delete_mute_schedule(
+    State(state): State<AppState>,
+    CurrentUser(user): CurrentUser,
+    Path(id): Path<String>,
+) -> Response {
+    let (issue, _) = match authorize_issue(&state, &user, &id).await {
+        Ok(pair) => pair,
+        Err(resp) => return resp,
+    };
+    match state.issues.delete_mute_schedule(issue.id).await {
+        Ok(()) => StatusCode::NO_CONTENT.into_response(),
+        Err(err) => error_response(err),
+    }
 }
 
 /// Query parameters for `GET /issues/{id}/events`.
@@ -525,10 +589,22 @@ async fn set_status(
 }
 
 pub(super) async fn notify_manual_reopen(state: &AppState, project: &Project, issue: &Issue) {
-    if !project.muted
-        && project.orphaned_at.is_none()
-        && let Err(error) = crate::alertmanager::notify(state, project, issue, "regression").await
-    {
+    if project.muted || project.orphaned_at.is_some() {
+        return;
+    }
+    let result = async {
+        if state
+            .issues
+            .get_mute_schedule(issue.id)
+            .await?
+            .is_some_and(|entry| entry.schedule.is_active(state.clock.now()))
+        {
+            return Ok(());
+        }
+        crate::alertmanager::notify(state, project, issue, "regression").await
+    }
+    .await;
+    if let Err(error) = result {
         tracing::warn!(%error, issue_id = %issue.id, channel = "alertmanager", "notification delivery failed");
     }
 }

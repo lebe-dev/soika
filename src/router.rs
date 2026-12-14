@@ -128,6 +128,11 @@ pub fn build(state: AppState) -> Router {
         .route("/issues/{id}/events", get(api::issues::list_events))
         .route("/issues/{id}/resolve", post(api::issues::resolve))
         .route("/issues/{id}/mute", post(api::issues::mute))
+        .route(
+            "/issues/{id}/mute-schedule",
+            axum::routing::put(api::issues::save_mute_schedule)
+                .delete(api::issues::delete_mute_schedule),
+        )
         .route("/issues/{id}/unresolve", post(api::issues::unresolve))
         .route(
             "/issues/{id}/fingerprint",

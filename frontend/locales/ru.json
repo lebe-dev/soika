@@ -701,5 +701,21 @@
   "api_token_policy_block": "Запретить",
   "api_token_policy_save": "Сохранить политику",
   "api_token_policy_saved": "Политика выдачи сохранена.",
-  "api_token_policy_save_failed": "Не удалось сохранить политику выдачи."
+  "api_token_policy_save_failed": "Не удалось сохранить политику выдачи.",
+  "schedule_mute": "Ежедневное расписание отключения",
+  "schedule_mute_description": "Уведомления отключаются в течение этого ежедневного интервала. События остаются видимыми.",
+  "schedule_start": "Начало",
+  "schedule_end": "Окончание",
+  "schedule_timezone": "Часовой пояс",
+  "schedule_timezone_hint": "Выберите или введите часовой пояс IANA.",
+  "schedule_invalid_times": "Укажите корректное время начала и окончания. Они должны различаться.",
+  "schedule_invalid_timezone": "Укажите корректный часовой пояс IANA.",
+  "schedule_saved": "Расписание сохранено",
+  "schedule_removed": "Расписание удалено",
+  "schedule_save_failed": "Не удалось сохранить расписание",
+  "schedule_remove_failed": "Не удалось удалить расписание",
+  "schedule_remove": "Удалить расписание",
+  "schedule_active": "Сейчас действует",
+  "schedule_inactive": "Сейчас не действует",
+  "schedule_daily": "Ежедневно"
 }

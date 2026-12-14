@@ -75,6 +75,27 @@ pub async fn ingest_normalized(
     input: IngestInput,
     seen_at: Timestamp,
 ) -> Result<IngestOutcome> {
+    ingest_inner(issues, events, input, seen_at, false)
+        .await?
+        .ok_or_else(|| crate::Error::internal("unexpected duplicate"))
+}
+
+pub async fn ingest_unique_normalized(
+    issues: &dyn IssueRepository,
+    events: &dyn EventRepository,
+    input: IngestInput,
+    seen_at: Timestamp,
+) -> Result<Option<IngestOutcome>> {
+    ingest_inner(issues, events, input, seen_at, true).await
+}
+
+async fn ingest_inner(
+    issues: &dyn IssueRepository,
+    events: &dyn EventRepository,
+    input: IngestInput,
+    seen_at: Timestamp,
+    unique: bool,
+) -> Result<Option<IngestOutcome>> {
     let fingerprint = fingerprint_normalized(&input.normalized);
     let title = title_from_normalized(&input.normalized);
     let culprit = culprit_from_normalized(&input.normalized);
@@ -91,8 +112,8 @@ pub async fn ingest_normalized(
     //    regression logic (resolved → unresolved), and reports new-issue /
     //    regression via the outcome. We must NOT bump the counter a
     //    second time here, or every event would double-count (counters).
-    let upsert = issues
-        .upsert_by_fingerprint(IssueUpsert {
+    let (upsert, event) = if unique {
+        let request = IssueUpsert {
             project_id: input.project_id,
             fingerprint: fingerprint.clone(),
             title,
@@ -101,19 +122,45 @@ pub async fn ingest_normalized(
             environment,
             release,
             seen_at,
-        })
-        .await?;
-
-    // 2. Insert the event verbatim.
-    let event = events
-        .insert(NewEvent {
+        };
+        let new_event = NewEvent {
             event_id: input.event_id,
-            issue_id: upsert.issue.id,
+            issue_id: Id::nil(),
             project_id: input.project_id,
             payload: input.payload,
             received_at: seen_at,
-        })
-        .await?;
+        };
+        let Some((upsert, event)) = issues.ingest_atomic(request, new_event).await? else {
+            return Ok(None);
+        };
+        (upsert, event)
+    } else {
+        let upsert = issues
+            .upsert_by_fingerprint(IssueUpsert {
+                project_id: input.project_id,
+                fingerprint: fingerprint.clone(),
+                title,
+                culprit,
+                level,
+                environment,
+                release,
+                seen_at,
+            })
+            .await?;
+
+        // 2. Insert the event verbatim.
+        let event = events
+            .insert(NewEvent {
+                event_id: input.event_id,
+                issue_id: upsert.issue.id,
+                project_id: input.project_id,
+                payload: input.payload,
+                received_at: seen_at,
+            })
+            .await?;
+
+        (upsert, event)
+    };
 
     // 3. Decide which notification to enqueue. Regression takes precedence over
     //    new-issue (a brand-new issue cannot also be a regression, but guard
@@ -134,12 +181,12 @@ pub async fn ingest_normalized(
 
     // The upserted issue already reflects the bumped count + advanced last_seen,
     // so callers see fresh stats without an extra read.
-    Ok(IngestOutcome {
+    Ok(Some(IngestOutcome {
         issue,
         event,
         fingerprint,
         notify,
-    })
+    }))
 }
 
 /// If `issue` is muted under an event-rate condition that the newly-ingested
@@ -246,6 +293,32 @@ mod tests {
 
     #[async_trait]
     impl IssueRepository for FakeIssues {
+        async fn ingest_atomic(
+            &self,
+            _: IssueUpsert,
+            _: NewEvent,
+        ) -> Result<Option<(UpsertOutcome, crate::domain::Event)>> {
+            unimplemented!()
+        }
+
+        async fn get_mute_schedule(
+            &self,
+            _: Id,
+        ) -> Result<Option<crate::ports::StoredMuteSchedule>> {
+            Ok(None)
+        }
+        async fn save_mute_schedule(&self, _: Id, _: &crate::domain::MuteSchedule) -> Result<()> {
+            unimplemented!()
+        }
+        async fn delete_mute_schedule(&self, _: Id) -> Result<()> {
+            unimplemented!()
+        }
+        async fn arm_mute_schedule(&self, _: Id, _: Id) -> Result<bool> {
+            unimplemented!()
+        }
+        async fn claim_mute_schedule(&self, _: Id, _: Id) -> Result<bool> {
+            unimplemented!()
+        }
         async fn find_by_id(&self, id: Id) -> Result<Option<Issue>> {
             Ok(self
                 .rows

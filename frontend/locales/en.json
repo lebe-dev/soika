@@ -701,5 +701,21 @@
   "api_token_policy_block": "Block",
   "api_token_policy_save": "Save policy",
   "api_token_policy_saved": "Issuance policy saved.",
-  "api_token_policy_save_failed": "Could not save the issuance policy."
+  "api_token_policy_save_failed": "Could not save the issuance policy.",
+  "schedule_mute": "Daily mute schedule",
+  "schedule_mute_description": "Suppress notifications during this daily interval. Occurrences remain visible.",
+  "schedule_start": "Start time",
+  "schedule_end": "End time",
+  "schedule_timezone": "Time zone",
+  "schedule_timezone_hint": "Select or enter an IANA time zone.",
+  "schedule_invalid_times": "Choose different valid start and end times.",
+  "schedule_invalid_timezone": "Enter a valid IANA time zone.",
+  "schedule_saved": "Mute schedule saved",
+  "schedule_removed": "Mute schedule removed",
+  "schedule_save_failed": "Could not save mute schedule",
+  "schedule_remove_failed": "Could not remove mute schedule",
+  "schedule_remove": "Remove schedule",
+  "schedule_active": "Active now",
+  "schedule_inactive": "Inactive now",
+  "schedule_daily": "Daily"
 }
