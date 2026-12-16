@@ -75,7 +75,7 @@ pub async fn ingest_normalized(
     input: IngestInput,
     seen_at: Timestamp,
 ) -> Result<IngestOutcome> {
-    ingest_inner(issues, events, input, seen_at, false)
+    ingest_unique_normalized(issues, events, input, seen_at)
         .await?
         .ok_or_else(|| crate::Error::internal("unexpected duplicate"))
 }
@@ -85,16 +85,6 @@ pub async fn ingest_unique_normalized(
     events: &dyn EventRepository,
     input: IngestInput,
     seen_at: Timestamp,
-) -> Result<Option<IngestOutcome>> {
-    ingest_inner(issues, events, input, seen_at, true).await
-}
-
-async fn ingest_inner(
-    issues: &dyn IssueRepository,
-    events: &dyn EventRepository,
-    input: IngestInput,
-    seen_at: Timestamp,
-    unique: bool,
 ) -> Result<Option<IngestOutcome>> {
     let fingerprint = fingerprint_normalized(&input.normalized);
     let title = title_from_normalized(&input.normalized);
@@ -112,54 +102,25 @@ async fn ingest_inner(
     //    regression logic (resolved → unresolved), and reports new-issue /
     //    regression via the outcome. We must NOT bump the counter a
     //    second time here, or every event would double-count (counters).
-    let (upsert, event) = if unique {
-        let request = IssueUpsert {
-            project_id: input.project_id,
-            fingerprint: fingerprint.clone(),
-            title,
-            culprit,
-            level,
-            environment,
-            release,
-            seen_at,
-        };
-        let new_event = NewEvent {
-            event_id: input.event_id,
-            issue_id: Id::nil(),
-            project_id: input.project_id,
-            payload: input.payload,
-            received_at: seen_at,
-        };
-        let Some((upsert, event)) = issues.ingest_atomic(request, new_event).await? else {
-            return Ok(None);
-        };
-        (upsert, event)
-    } else {
-        let upsert = issues
-            .upsert_by_fingerprint(IssueUpsert {
-                project_id: input.project_id,
-                fingerprint: fingerprint.clone(),
-                title,
-                culprit,
-                level,
-                environment,
-                release,
-                seen_at,
-            })
-            .await?;
-
-        // 2. Insert the event verbatim.
-        let event = events
-            .insert(NewEvent {
-                event_id: input.event_id,
-                issue_id: upsert.issue.id,
-                project_id: input.project_id,
-                payload: input.payload,
-                received_at: seen_at,
-            })
-            .await?;
-
-        (upsert, event)
+    let request = IssueUpsert {
+        project_id: input.project_id,
+        fingerprint: fingerprint.clone(),
+        title,
+        culprit,
+        level,
+        environment,
+        release,
+        seen_at,
+    };
+    let new_event = NewEvent {
+        event_id: input.event_id,
+        issue_id: Id::nil(),
+        project_id: input.project_id,
+        payload: input.payload,
+        received_at: seen_at,
+    };
+    let Some((upsert, event)) = issues.ingest_atomic(request, new_event).await? else {
+        return Ok(None);
     };
 
     // 3. Decide which notification to enqueue. Regression takes precedence over
@@ -255,13 +216,22 @@ mod tests {
     use async_trait::async_trait;
     use chrono::{TimeZone, Utc};
     use serde_json::json;
-    use std::sync::Mutex;
+    use std::sync::{Arc, Mutex};
 
     // --- In-memory fakes -----------------------------------------------------
 
-    #[derive(Default)]
     struct FakeIssues {
         rows: Mutex<Vec<Issue>>,
+        events: Arc<Mutex<Vec<Event>>>,
+    }
+
+    impl FakeIssues {
+        fn new(events: &FakeEvents) -> Self {
+            Self {
+                rows: Mutex::new(Vec::new()),
+                events: events.rows.clone(),
+            }
+        }
     }
 
     fn base_issue(upsert: &IssueUpsert) -> Issue {
@@ -295,10 +265,31 @@ mod tests {
     impl IssueRepository for FakeIssues {
         async fn ingest_atomic(
             &self,
-            _: IssueUpsert,
-            _: NewEvent,
+            upsert: IssueUpsert,
+            event: NewEvent,
         ) -> Result<Option<(UpsertOutcome, crate::domain::Event)>> {
-            unimplemented!()
+            if upsert.project_id != event.project_id {
+                return Err(Error::validation(
+                    "event project does not match issue project",
+                ));
+            }
+            let duplicate = self.events.lock().unwrap().iter().any(|stored| {
+                stored.project_id == event.project_id && stored.event_id == event.event_id
+            });
+            if duplicate {
+                return Ok(None);
+            }
+            let outcome = self.upsert_by_fingerprint(upsert).await?;
+            let stored = Event {
+                id: Id::new_v4(),
+                event_id: event.event_id,
+                issue_id: outcome.issue.id,
+                project_id: event.project_id,
+                payload: event.payload,
+                received_at: event.received_at,
+            };
+            self.events.lock().unwrap().push(stored.clone());
+            Ok(Some((outcome, stored)))
         }
 
         async fn get_mute_schedule(
@@ -559,7 +550,13 @@ mod tests {
 
     #[derive(Default)]
     struct FakeEvents {
-        rows: Mutex<Vec<Event>>,
+        rows: Arc<Mutex<Vec<Event>>>,
+    }
+
+    fn repos() -> (FakeIssues, FakeEvents) {
+        let events = FakeEvents::default();
+        let issues = FakeIssues::new(&events);
+        (issues, events)
     }
 
     #[async_trait]
@@ -696,7 +693,7 @@ mod tests {
     fn input(project_id: Id, event: serde_json::Value) -> IngestInput {
         IngestInput {
             project_id,
-            event_id: "deadbeefdeadbeefdeadbeefdeadbeef".into(),
+            event_id: Id::new_v4().simple().to_string(),
             normalized: NormalizedEvent::from_value(&event),
             payload: event,
         }
@@ -726,8 +723,7 @@ mod tests {
 
     #[tokio::test]
     async fn first_event_creates_issue_and_flags_new() {
-        let issues = FakeIssues::default();
-        let events = FakeEvents::default();
+        let (issues, events) = repos();
         let project = Id::new_v4();
 
         let out = ingest_normalized(&issues, &events, input(project, exc("ValueError")), ts(100))
@@ -742,8 +738,7 @@ mod tests {
 
     #[tokio::test]
     async fn populates_environment_and_release() {
-        let issues = FakeIssues::default();
-        let events = FakeEvents::default();
+        let (issues, events) = repos();
         let project = Id::new_v4();
 
         let out = ingest_normalized(
@@ -761,8 +756,7 @@ mod tests {
 
     #[tokio::test]
     async fn missing_environment_and_release_default_to_none() {
-        let issues = FakeIssues::default();
-        let events = FakeEvents::default();
+        let (issues, events) = repos();
         let project = Id::new_v4();
 
         let out = ingest_normalized(&issues, &events, input(project, exc("ValueError")), ts(100))
@@ -775,8 +769,7 @@ mod tests {
 
     #[tokio::test]
     async fn repeated_event_groups_and_does_not_notify() {
-        let issues = FakeIssues::default();
-        let events = FakeEvents::default();
+        let (issues, events) = repos();
         let project = Id::new_v4();
 
         let first = ingest_normalized(&issues, &events, input(project, exc("ValueError")), ts(100))
@@ -795,9 +788,34 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn duplicate_event_id_is_not_counted() {
+        let (issues, events) = repos();
+        let project = Id::new_v4();
+        let event = input(project, exc("ValueError"));
+
+        let first = ingest_normalized(&issues, &events, event.clone(), ts(100))
+            .await
+            .unwrap();
+        let duplicate = ingest_unique_normalized(&issues, &events, event, ts(200))
+            .await
+            .unwrap();
+
+        assert!(duplicate.is_none());
+        assert_eq!(
+            issues
+                .find_by_id(first.issue.id)
+                .await
+                .unwrap()
+                .unwrap()
+                .event_count,
+            1
+        );
+        assert_eq!(events.count_for_project(project).await.unwrap(), 1);
+    }
+
+    #[tokio::test]
     async fn distinct_fingerprints_create_distinct_issues() {
-        let issues = FakeIssues::default();
-        let events = FakeEvents::default();
+        let (issues, events) = repos();
         let project = Id::new_v4();
 
         let a = ingest_normalized(&issues, &events, input(project, exc("ValueError")), ts(1))
@@ -814,8 +832,7 @@ mod tests {
 
     #[tokio::test]
     async fn resolved_issue_regresses_on_new_event() {
-        let issues = FakeIssues::default();
-        let events = FakeEvents::default();
+        let (issues, events) = repos();
         let project = Id::new_v4();
 
         let first = ingest_normalized(&issues, &events, input(project, exc("ValueError")), ts(100))
@@ -845,8 +862,7 @@ mod tests {
         // The pipeline counts events regardless of mute (mute never drops
         // ingestion). Mute suppression is applied by the caller, so a recurring
         // event on a muted issue yields NotifyKind::None here anyway.
-        let issues = FakeIssues::default();
-        let events = FakeEvents::default();
+        let (issues, events) = repos();
         let project = Id::new_v4();
 
         let first = ingest_normalized(&issues, &events, input(project, exc("ValueError")), ts(1))
@@ -869,8 +885,7 @@ mod tests {
     async fn event_rate_mute_resurfaces_once_threshold_reached() {
         use crate::domain::MuteSpec;
 
-        let issues = FakeIssues::default();
-        let events = FakeEvents::default();
+        let (issues, events) = repos();
         let project = Id::new_v4();
 
         // Create the issue, then mute it under "3 events per hour" with the mute
@@ -934,8 +949,7 @@ mod tests {
     async fn event_rate_mute_ignores_events_before_baseline() {
         use crate::domain::MuteSpec;
 
-        let issues = FakeIssues::default();
-        let events = FakeEvents::default();
+        let (issues, events) = repos();
         let project = Id::new_v4();
 
         // Three events arrive BEFORE the mute baseline, then the issue is muted

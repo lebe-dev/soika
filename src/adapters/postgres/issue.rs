@@ -416,8 +416,8 @@ impl IssueRepository for PgIssueRepository {
                 return Ok(result);
             }
         }
-        Err(Error::Conflict(
-            "issue is being written concurrently; try again".into(),
+        Err(Error::internal(
+            "ingest event kept losing races to concurrent issue deletes",
         ))
     }
 

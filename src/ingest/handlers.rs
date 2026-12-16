@@ -306,10 +306,12 @@ async fn process_event(
     if let Some(schedule) = &schedule
         && schedule.schedule.is_active(now)
     {
-        state
-            .issues
-            .arm_mute_schedule(outcome.issue.id, schedule.version)
-            .await?;
+        if !schedule.pending {
+            state
+                .issues
+                .arm_mute_schedule(outcome.issue.id, schedule.version)
+                .await?;
+        }
         return Ok(event_id);
     }
 
@@ -323,7 +325,8 @@ async fn process_event(
     if tag_muted(state, project.id, &event_tags).await {
         return Ok(event_id);
     }
-    let claimed = if let Some(schedule) = schedule.filter(|s| s.pending) {
+    let pending = schedule.as_ref().filter(|s| s.pending);
+    let claimed = if let Some(schedule) = pending {
         state
             .issues
             .claim_mute_schedule(outcome.issue.id, schedule.version)
@@ -331,10 +334,28 @@ async fn process_event(
     } else {
         false
     };
-    let notify = if outcome.notify == NotifyKind::None && claimed {
-        NotifyKind::Regression
-    } else {
-        outcome.notify
+    let notify = match pending {
+        Some(_) if claimed => match outcome.notify {
+            NotifyKind::None => NotifyKind::Regression,
+            notify => notify,
+        },
+        Some(schedule) if !claimed => {
+            // Another occurrence may have consumed the pending notification.
+            // Only suppress the ordinary trigger if the same schedule version
+            // is still present with pending cleared; an edit or delete is a
+            // different policy and must not swallow a normal notification.
+            let claimed_by_other = state
+                .issues
+                .get_mute_schedule(outcome.issue.id)
+                .await?
+                .is_some_and(|current| current.version == schedule.version && !current.pending);
+            if claimed_by_other {
+                NotifyKind::None
+            } else {
+                outcome.notify
+            }
+        }
+        _ => outcome.notify,
     };
     if notify != NotifyKind::None {
         spawn_notification(state, project, outcome.issue, notify);

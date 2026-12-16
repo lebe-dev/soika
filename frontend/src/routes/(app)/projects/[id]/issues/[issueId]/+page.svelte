@@ -24,6 +24,7 @@
   import { extractContext } from '$lib/event-context';
   import { parseEvent } from '$lib/stacktrace';
   import { formatCount, formatDateTime, formatRelative } from '$lib/format';
+  import { formatClockTime } from '$lib/time-input';
   import { severityStyle } from '$lib/severity';
   import { cn } from '$lib/utils';
   import PageTitle from '$lib/components/page-title.svelte';
@@ -179,9 +180,6 @@
   let muteByTagsOpen = $state(false);
   let muteScheduleOpen = $state(false);
 
-  function formatMinute(value: number): string {
-    return `${String(Math.floor(value / 60)).padStart(2, '0')}:${String(value % 60).padStart(2, '0')}`;
-  }
   const currentEventTags = $derived(currentEvent ? extractContext(currentEvent.payload).tags : []);
 
   // Copy the issue (with the currently shown event) to the clipboard as JSON.
@@ -347,7 +345,7 @@
         <p class="text-muted-foreground flex items-center gap-1.5 text-sm">
           <VolumeX class="size-3.5 shrink-0" aria-hidden="true" />
           <span>
-            {$t('schedule_daily')}: {formatMinute(data.issue.mute_schedule.start_minute)} - {formatMinute(
+            {$t('schedule_daily')}: {formatClockTime(data.issue.mute_schedule.start_minute)} - {formatClockTime(
               data.issue.mute_schedule.end_minute
             )}
             {data.issue.mute_schedule.timezone} · {$t(

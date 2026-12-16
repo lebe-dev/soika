@@ -1356,10 +1356,11 @@ async fn scheduled_pending_survives_mutes_and_shares_regression_dispatch() {
         .set_status(issue.id, IssueStatus::Resolved)
         .await
         .unwrap();
-    assert_eq!(
-        send("10000000000040000000000000000005").await,
-        StatusCode::OK
+    let (a, b) = tokio::join!(
+        send("10000000000040000000000000000005"),
+        send("10000000000040000000000000000006")
     );
+    assert_eq!((a, b), (StatusCode::OK, StatusCode::OK));
     assert_eq!(wait_for_count(&count, 2).await, 2);
     assert!(
         !app.state
@@ -1371,8 +1372,9 @@ async fn scheduled_pending_survives_mutes_and_shares_regression_dispatch() {
             .pending
     );
     assert_eq!(
-        send("10000000000040000000000000000006").await,
+        send("10000000000040000000000000000007").await,
         StatusCode::OK
     );
+    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
     assert_eq!(count.load(Ordering::SeqCst), 2);
 }

@@ -2,7 +2,12 @@
   import { invalidateAll } from '$app/navigation';
   import { t } from '$lib/i18n';
   import { issues, errorMessage, type MuteSchedule } from '$lib/api';
-  import { completeClockTime, maskClockTime, parseClockTime } from '$lib/time-input';
+  import {
+    completeClockTime,
+    formatClockTime,
+    maskClockTime,
+    parseClockTime
+  } from '$lib/time-input';
   import { Button } from '$lib/components/ui/button';
   import { Input } from '$lib/components/ui/input';
   import * as Dialog from '$lib/components/ui/dialog';
@@ -35,10 +40,6 @@
     }
   }
 
-  function formatMinute(value: number): string {
-    return `${String(Math.floor(value / 60)).padStart(2, '0')}:${String(value % 60).padStart(2, '0')}`;
-  }
-
   const startMinute = $derived(parseClockTime(start));
   const endMinute = $derived(parseClockTime(end));
   const timesValid = $derived(
@@ -50,8 +51,8 @@
 
   $effect(() => {
     if (open) {
-      start = schedule ? formatMinute(schedule.start_minute) : '22:00';
-      end = schedule ? formatMinute(schedule.end_minute) : '09:00';
+      start = schedule ? formatClockTime(schedule.start_minute) : '22:00';
+      end = schedule ? formatClockTime(schedule.end_minute) : '09:00';
       timezone =
         schedule?.timezone ??
         (displayTimezone && validTimezone(displayTimezone) ? displayTimezone : 'UTC');

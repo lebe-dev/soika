@@ -349,6 +349,11 @@ impl IssueRepository for SqliteIssueRepository {
         upsert: IssueUpsert,
         event: crate::ports::NewEvent,
     ) -> Result<Option<(UpsertOutcome, crate::domain::Event)>> {
+        if upsert.project_id != event.project_id {
+            return Err(Error::validation(
+                "event project does not match issue project",
+            ));
+        }
         retry_write(&self.write, "ingest event", || {
             self.ingest_once(&upsert, &event)
         })

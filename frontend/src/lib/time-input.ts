@@ -22,10 +22,24 @@ function clampPart(part: string, max: number): string {
  * entered. The colon is inserted automatically.
  */
 export function maskClockTime(value: string): string {
+  if (value.includes(':')) {
+    const [rawHours, ...rawMinutes] = value.split(':');
+    const hoursDigits = rawHours.replace(/\D/g, '').slice(0, 2);
+    const minuteDigits = rawMinutes.join('').replace(/\D/g, '').slice(0, 2);
+    if (!hoursDigits && !minuteDigits) return '';
+    const hours = clampPart(hoursDigits, 23).padStart(2, '0');
+    if (!minuteDigits) return `${hours}:`;
+    return `${hours}:${clampPart(minuteDigits, 59)}`;
+  }
   const digits = value.replace(/\D/g, '').slice(0, 4);
   const hours = clampPart(digits.slice(0, 2), 23);
   if (digits.length <= 2) return hours;
   return `${hours.padStart(2, '0')}:${clampPart(digits.slice(2), 59)}`;
+}
+
+/** Formats minutes since midnight as a 24-hour "HH:MM" value. */
+export function formatClockTime(value: number): string {
+  return `${String(Math.floor(value / 60)).padStart(2, '0')}:${String(value % 60).padStart(2, '0')}`;
 }
 
 /**

@@ -1272,7 +1272,7 @@ async fn concurrent_event_id_deduplication_is_project_scoped() {
     );
     let cross_project = NewEvent {
         project_id: second_project,
-        ..event
+        ..event.clone()
     };
     assert!(
         db.issues
@@ -1281,4 +1281,14 @@ async fn concurrent_event_id_deduplication_is_project_scoped() {
             .unwrap()
             .is_some()
     );
+    let mismatched = NewEvent {
+        project_id: second_project,
+        ..event
+    };
+    assert!(matches!(
+        db.issues
+            .ingest_atomic(upsert(project_id, "dedup-mismatch", now), mismatched)
+            .await,
+        Err(soika::Error::Validation(_))
+    ));
 }
