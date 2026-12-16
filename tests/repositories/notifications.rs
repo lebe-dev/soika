@@ -1880,3 +1880,59 @@ async fn project_event_severity_api_roundtrip_and_yaml_lock() {
         Some(SeverityMode::Event)
     );
 }
+
+#[tokio::test]
+async fn scheduled_mute_resolves_alert_and_blocks_manual_reopen() {
+    use chrono::Timelike;
+    use soika::domain::MuteSchedule;
+
+    let db = notification_db().await;
+    let receiver = Receiver::start().await;
+    let (project, issue) = setup(&db, &receiver.url).await;
+    alertmanager::notify(&db, &project, &issue, "new_issue")
+        .await
+        .unwrap();
+    let now = db.clock.now();
+    let minute = (now.hour() * 60 + now.minute()) as u16;
+    let schedule = MuteSchedule::new((minute + 1430) % 1440, (minute + 10) % 1440, "UTC").unwrap();
+    db.issues
+        .save_mute_schedule(issue.id, &schedule)
+        .await
+        .unwrap();
+
+    alertmanager::refresh(&db).await.unwrap();
+    assert_eq!(receiver.snapshot().len(), 2);
+    assert!(receiver.snapshot()[1].ends_at <= db.clock.now());
+    assert!(
+        db.notifications
+            .find_alert(issue.id)
+            .await
+            .unwrap()
+            .is_none()
+    );
+
+    let uri = |action| format!("/api/issues/{}/{action}", issue.short_id);
+    for action in ["resolve", "unresolve"] {
+        let (status, _) = request(
+            &db,
+            InstanceRole::Owner,
+            "POST",
+            &uri(action),
+            serde_json::json!({}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+    }
+    assert_eq!(receiver.snapshot().len(), 2);
+    db.issues.delete_mute_schedule(issue.id).await.unwrap();
+    alertmanager::refresh(&db).await.unwrap();
+    assert_eq!(
+        receiver.snapshot().len(),
+        2,
+        "ending the interval does not create an alert"
+    );
+    alertmanager::notify(&db, &project, &issue, "regression")
+        .await
+        .unwrap();
+    assert_eq!(receiver.snapshot().len(), 3);
+}

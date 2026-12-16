@@ -297,7 +297,16 @@ async fn reconcile(
         }
         _ => false,
     };
-    if !live {
+    let scheduled_mute = if live {
+        state
+            .issues
+            .get_mute_schedule(saved.issue_id)
+            .await?
+            .is_some_and(|entry| entry.schedule.is_active(state.clock.now()))
+    } else {
+        false
+    };
+    if !live || scheduled_mute {
         resolve(state, saved).await?;
         state.notifications.remove_alert(saved.issue_id).await?;
         return Ok(());

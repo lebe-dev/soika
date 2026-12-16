@@ -1,6 +1,6 @@
 [package]
 name = "soika"
-version = "0.12.0"
+version = "1.0.0"
 edition = "2024"
 rust-version = "1.95"
 description = "Lightweight, Sentry-compatible error tracking system written in Rust"
@@ -135,6 +135,7 @@ proguard = { version = "5.10.5", features = ["uuid"] }
 sha1_smol = "1.0.1"
 zip = { version = "9.5.0", default-features = false, features = ["deflate"] }
 rmcp = { version = "3.12.1", default-features = false, features = ["server", "transport-streamable-http-server"] }
+chrono-tz = "0.10.4"
 
 [dev-dependencies]
 tower = { version = "0.5.3", features = ["util"] }

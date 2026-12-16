@@ -71,7 +71,9 @@ test-backend name="":
     cargo test {{ name }}
 
 test-frontend name="":
-    cd frontend && yarn vitest run {{ if name != "" { name } else { "" } }}
+    # `svelte-kit sync` regenerates `node_modules/$app/tsconfig.json`, which the
+    # SvelteKit-generated tsconfig extends; without it Vite's transform fails.
+    cd frontend && yarn test {{ if name != "" { name } else { "" } }}
 
 # Run the backend tests against PostgreSQL 15 (needs Docker): `just test-postgres <name>`.
 # testcontainers starts one shared `soika-test-postgres` container for every
@@ -101,7 +103,7 @@ test-backend-coverage:
 # dockerized sonar-scanner (repo mounted at its host path) resolves them to the
 # indexed `frontend/src/...` files.
 test-frontend-coverage:
-    cd frontend && yarn vitest run --coverage
+    cd frontend && yarn test:coverage
     sed -i.bak 's#^SF:#SF:frontend/#' frontend/coverage/lcov.info && rm -f frontend/coverage/lcov.info.bak
 
 # Every test: backend on SQLite, frontend, then backend on PostgreSQL (needs Docker).

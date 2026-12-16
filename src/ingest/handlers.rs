@@ -286,7 +286,7 @@ async fn process_event(
     let event_id = event_id_from_payload(&payload).unwrap_or_else(new_event_id);
     let normalized = NormalizedEvent::from_value(&payload);
 
-    let outcome = grouping::ingest_normalized(
+    let outcome = grouping::ingest_unique_normalized(
         state.issues.as_ref(),
         state.events.as_ref(),
         IngestInput {
@@ -298,23 +298,68 @@ async fn process_event(
         now,
     )
     .await?;
+    let Some(outcome) = outcome else {
+        return Ok(event_id);
+    };
 
-    // Most events recur on a live issue and notify nobody; they must not pay for
-    // the mute checks below.
-    if outcome.notify == NotifyKind::None || project.muted {
+    let schedule = state.issues.get_mute_schedule(outcome.issue.id).await?;
+    if let Some(schedule) = &schedule
+        && schedule.schedule.is_active(now)
+    {
+        if !schedule.pending {
+            state
+                .issues
+                .arm_mute_schedule(outcome.issue.id, schedule.version)
+                .await?;
+        }
         return Ok(event_id);
     }
 
-    // Tag-mute is evaluated against the event's tags. It only suppresses
-    // notifications — the event is already grouped, stored, and counted.
-    // Issue-level mute and per-user opt-out are enforced inside the notify
-    // module.
+    if project.muted || outcome.issue.status == crate::domain::IssueStatus::Muted {
+        return Ok(event_id);
+    }
+    if outcome.notify == NotifyKind::None && !schedule.as_ref().is_some_and(|s| s.pending) {
+        return Ok(event_id);
+    }
     let event_tags = tags::event_tags(&outcome.event.payload);
     if tag_muted(state, project.id, &event_tags).await {
         return Ok(event_id);
     }
-
-    spawn_notification(state, project, outcome.issue, outcome.notify);
+    let pending = schedule.as_ref().filter(|s| s.pending);
+    let claimed = if let Some(schedule) = pending {
+        state
+            .issues
+            .claim_mute_schedule(outcome.issue.id, schedule.version)
+            .await?
+    } else {
+        false
+    };
+    let notify = match pending {
+        Some(_) if claimed => match outcome.notify {
+            NotifyKind::None => NotifyKind::Regression,
+            notify => notify,
+        },
+        Some(schedule) if !claimed => {
+            // Another occurrence may have consumed the pending notification.
+            // Only suppress the ordinary trigger if the same schedule version
+            // is still present with pending cleared; an edit or delete is a
+            // different policy and must not swallow a normal notification.
+            let claimed_by_other = state
+                .issues
+                .get_mute_schedule(outcome.issue.id)
+                .await?
+                .is_some_and(|current| current.version == schedule.version && !current.pending);
+            if claimed_by_other {
+                NotifyKind::None
+            } else {
+                outcome.notify
+            }
+        }
+        _ => outcome.notify,
+    };
+    if notify != NotifyKind::None {
+        spawn_notification(state, project, outcome.issue, notify);
+    }
     Ok(event_id)
 }
 

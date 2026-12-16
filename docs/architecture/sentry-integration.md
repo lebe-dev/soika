@@ -78,8 +78,11 @@ The handler runs the same pipeline for both wire formats:
 3. Deobfuscate Android frames when the event references an uploaded ProGuard
    mapping.
 4. Normalize the event and compute its fingerprint.
-5. Upsert the issue, reopening it on a regression, insert the event, and update
-   counters.
+5. Deduplicate the event ID within the project, upsert the issue, reopening it on
+   a regression, insert the event, and update counters. Duplicate requests are
+   accepted without another occurrence, count, or schedule state change while
+   the original event remains stored. Retention or deletion permits the ID to
+   be accepted again.
 6. Decide whether a notification is due and deliver it asynchronously.
 
 The stored event keeps the received payload, including the enrichment and any
@@ -101,17 +104,20 @@ FNV-1a hash rendered as hex, so it stays identical across builds and platforms.
 
 ### Notifications after ingestion
 
-Recurring events on a live issue produce no notification. A new fingerprint
-produces a new-issue notification; an event on a resolved issue produces a
-regression notification. Delivery runs in a background task behind a
-concurrency limit, so the SDK response never waits on SMTP, webhooks, or
-Alertmanager.
+A new fingerprint produces a new-issue notification; an event on a resolved
+issue produces a regression notification. A daily issue mute schedule suppresses
+firing notifications while retaining occurrences and counts. A stored occurrence
+in the window arms a pending recurrence; the first eligible new occurrence after
+the window atomically claims it and uses the regression dispatch. The schedule
+uses an explicit IANA time zone and server receipt time. A schedule edit or
+delete invalidates pending state and concurrent claims use the saved version.
 
-Three independent suppressions apply: the project mute flag, the issue mute
-status (ingestion and counting continue), and per-user email opt-out. Tag mute
-rules can also suppress a notification based on the event tags. Channels are
-email to opted-in team members, a project webhook, and durable Alertmanager
-alerts.
+Project, issue and event tag mutes still apply before a pending recurrence is
+claimed. Email opt-out and channel configuration apply to delivery. The channels
+are email, project webhook, and Alertmanager. Alertmanager reconciliation closes
+tracked alerts while the window is active; a boundary alone does not create a
+new alert. Delivery runs asynchronously and can be lost if the process stops
+after a pending recurrence is claimed.
 
 ## Android mapping uploads
 

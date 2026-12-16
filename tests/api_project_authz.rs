@@ -48,15 +48,17 @@ struct SeededProject {
 struct Fixture {
     router: Router,
     state: AppState,
+    pool: soika::DbPool,
 }
 
 impl Fixture {
     async fn spawn() -> Fixture {
         let pool = common::test_db().await;
-        let state = build_state(pool, test_config()).unwrap();
+        let state = build_state(pool.clone(), test_config()).unwrap();
         Fixture {
             router: router::build(state.clone()),
             state,
+            pool,
         }
     }
 
@@ -756,4 +758,110 @@ fn test_config() -> Config {
         timezone: "UTC".to_string(),
         service_deploy_url: None,
     }
+}
+
+#[tokio::test]
+async fn issue_mute_schedule_crud_validation_and_access() {
+    use soika::ports::IssueUpsert;
+    let f = Fixture::spawn().await;
+    let owner = f.create_user("schedule@example.com", false).await;
+    f.create_user("outsider@example.com", false).await;
+    let team = f.create_team("Schedules").await;
+    let project = f.create_project(team, "schedules", "schedule-key").await;
+    f.add_membership(project.id, owner, Role::Member).await;
+    let issue = f
+        .state
+        .issues
+        .upsert_by_fingerprint(IssueUpsert {
+            project_id: project.id,
+            fingerprint: "schedule-fp".into(),
+            title: "error".into(),
+            culprit: None,
+            level: None,
+            environment: None,
+            release: None,
+            seen_at: chrono::Utc::now(),
+        })
+        .await
+        .unwrap()
+        .issue;
+    let cookie = f.login("schedule@example.com").await;
+    let outsider = f.login("outsider@example.com").await;
+    let detail = format!("/api/issues/{}", issue.short_id);
+    let path = format!("{detail}/mute-schedule");
+    let valid = json!({"start_minute": 1320, "end_minute": 540, "timezone": "Europe/Moscow"});
+    let (status, error) = f
+        .send_json("PUT", &path, &cookie, &json!({"start_minute": "bad"}))
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert!(error["error"].is_string());
+    assert_eq!(
+        f.send_json("PUT", &path, &outsider, &valid).await.0,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(f.get(&detail, &outsider).await.0, StatusCode::FORBIDDEN);
+    assert_eq!(
+        f.send_json("PUT", &path, &cookie, &valid).await.0,
+        StatusCode::NO_CONTENT
+    );
+    let (status, body) = f.get(&detail, &cookie).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["mute_schedule"]["start_minute"], 1320);
+    assert_eq!(body["mute_schedule"]["end_minute"], 540);
+    assert_eq!(body["mute_schedule"]["timezone"], "Europe/Moscow");
+    assert!(body["mute_schedule"]["active"].is_boolean());
+    for invalid in [
+        json!({"start_minute": 0, "end_minute": 0, "timezone": "UTC"}),
+        json!({"start_minute": 1440, "end_minute": 1, "timezone": "UTC"}),
+        json!({"start_minute": 0, "end_minute": 1, "timezone": "bad-zone"}),
+    ] {
+        assert_eq!(
+            f.send_json("PUT", &path, &cookie, &invalid).await.0,
+            StatusCode::BAD_REQUEST
+        );
+    }
+    assert_eq!(
+        f.get(&detail, &cookie).await.1["mute_schedule"]["start_minute"],
+        1320
+    );
+    let edit = json!({"start_minute": 60, "end_minute": 120, "timezone": "UTC"});
+    assert_eq!(
+        f.send_json("PUT", &path, &cookie, &edit).await.0,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(
+        f.get(&detail, &cookie).await.1["mute_schedule"]["start_minute"],
+        60
+    );
+    assert_eq!(
+        f.send("DELETE", &path, &cookie, Body::empty()).await.0,
+        StatusCode::NO_CONTENT
+    );
+    assert!(f.get(&detail, &cookie).await.1["mute_schedule"].is_null());
+    match &f.pool {
+        soika::DbPool::Sqlite(db) => {
+            sqlx::query("UPDATE projects SET orphaned_at = ? WHERE id = ?")
+                .bind(chrono::Utc::now().to_rfc3339())
+                .bind(project.id.to_string())
+                .execute(db)
+                .await
+                .unwrap();
+        }
+        soika::DbPool::Postgres(db) => {
+            sqlx::query("UPDATE projects SET orphaned_at = $1 WHERE id = $2")
+                .bind(chrono::Utc::now())
+                .bind(project.id)
+                .execute(db)
+                .await
+                .unwrap();
+        }
+    }
+    assert_eq!(
+        f.send_json("PUT", &path, &cookie, &valid).await.0,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        f.send("DELETE", &path, &cookie, Body::empty()).await.0,
+        StatusCode::FORBIDDEN
+    );
 }

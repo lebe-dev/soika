@@ -1137,3 +1137,158 @@ async fn list_pages_by_last_seen_with_and_without_status() {
         .unwrap();
     assert_eq!(fingerprints(all), ["fp4", "fp3", "fp2"]);
 }
+
+#[tokio::test]
+async fn mute_schedule_persists_and_claims_are_versioned_and_atomic() {
+    let pool = crate::common::test_db().await;
+    let db = soika::build_state(pool.clone(), test_config()).unwrap();
+    let project_id = seed_project(&db).await;
+    let repo = db.issues.clone();
+    let issue = repo
+        .upsert_by_fingerprint(upsert(project_id, "schedule", chrono::Utc::now()))
+        .await
+        .unwrap()
+        .issue;
+    let schedule = MuteSchedule::new(1320, 540, "Europe/Moscow").unwrap();
+    repo.save_mute_schedule(issue.id, &schedule).await.unwrap();
+    let initial = repo.get_mute_schedule(issue.id).await.unwrap().unwrap();
+    assert!(!initial.pending);
+    assert_eq!(initial.schedule.start_minute, 1320);
+    assert_eq!(initial.schedule.timezone.to_string(), "Europe/Moscow");
+    assert!(
+        repo.arm_mute_schedule(issue.id, initial.version)
+            .await
+            .unwrap()
+    );
+    assert!(
+        !repo
+            .arm_mute_schedule(issue.id, initial.version)
+            .await
+            .unwrap()
+    );
+
+    repo.mute(issue.id, MuteSpec::Forever, chrono::Utc::now())
+        .await
+        .unwrap();
+    repo.set_status(issue.id, IssueStatus::Unresolved)
+        .await
+        .unwrap();
+    let restarted = soika::build_state(pool, test_config()).unwrap();
+    let after_restart = restarted
+        .issues
+        .get_mute_schedule(issue.id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(after_restart.pending);
+    assert_eq!(after_restart.version, initial.version);
+    let (a, b) = tokio::join!(
+        repo.claim_mute_schedule(issue.id, initial.version),
+        restarted
+            .issues
+            .claim_mute_schedule(issue.id, initial.version)
+    );
+    assert_ne!(a.unwrap(), b.unwrap());
+
+    assert!(
+        repo.arm_mute_schedule(issue.id, initial.version)
+            .await
+            .unwrap()
+    );
+    repo.save_mute_schedule(issue.id, &schedule).await.unwrap();
+    let edited = repo.get_mute_schedule(issue.id).await.unwrap().unwrap();
+    assert_ne!(initial.version, edited.version);
+    assert!(!edited.pending);
+    assert!(
+        !repo
+            .claim_mute_schedule(issue.id, initial.version)
+            .await
+            .unwrap()
+    );
+    assert!(
+        !repo
+            .arm_mute_schedule(issue.id, initial.version)
+            .await
+            .unwrap()
+    );
+    repo.delete_mute_schedule(issue.id).await.unwrap();
+    repo.save_mute_schedule(issue.id, &schedule).await.unwrap();
+    assert!(
+        !repo
+            .arm_mute_schedule(issue.id, edited.version)
+            .await
+            .unwrap()
+    );
+    repo.delete(issue.id).await.unwrap();
+    assert!(repo.get_mute_schedule(issue.id).await.unwrap().is_none());
+}
+
+#[tokio::test]
+async fn concurrent_event_id_deduplication_is_project_scoped() {
+    let db = test_db().await;
+    let project_id = seed_project(&db).await;
+    let second_project = insert_project(
+        &db,
+        insert_team(&db, "second-dedup").await,
+        "second-dedup",
+        "second-dedup-key",
+    )
+    .await;
+    let now = chrono::Utc::now();
+    let event = NewEvent {
+        event_id: "same-event-id".into(),
+        issue_id: Id::nil(),
+        project_id,
+        payload: serde_json::json!({"message": "test"}),
+        received_at: now,
+    };
+    let first = upsert(project_id, "dedup-one", now);
+    let second = upsert(project_id, "dedup-two", now);
+    let (a, b) = tokio::join!(
+        db.issues.ingest_atomic(first, event.clone()),
+        db.issues.ingest_atomic(second, event.clone())
+    );
+    let a = a.unwrap();
+    let b = b.unwrap();
+    assert_ne!(a.is_some(), b.is_some());
+    let (outcome, stored) = a.or(b).unwrap();
+    assert_eq!(stored.issue_id, outcome.issue.id);
+    assert_eq!(outcome.issue.event_count, 1);
+    assert!(
+        db.issues
+            .ingest_atomic(upsert(project_id, "dedup-one", now), event.clone())
+            .await
+            .unwrap()
+            .is_none()
+    );
+    assert_eq!(
+        db.issues
+            .find_by_id(outcome.issue.id)
+            .await
+            .unwrap()
+            .unwrap()
+            .event_count,
+        1
+    );
+    let cross_project = NewEvent {
+        project_id: second_project,
+        ..event.clone()
+    };
+    assert!(
+        db.issues
+            .ingest_atomic(upsert(second_project, "dedup-one", now), cross_project)
+            .await
+            .unwrap()
+            .is_some()
+    );
+    let mismatched = NewEvent {
+        project_id: second_project,
+        ..event
+    };
+    assert!(matches!(
+        db.issues
+            .ingest_atomic(upsert(project_id, "dedup-mismatch", now), mismatched)
+            .await,
+        Err(soika::Error::Validation(_))
+    ));
+}

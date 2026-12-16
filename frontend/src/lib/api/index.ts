@@ -31,6 +31,7 @@ import type {
   IssueListQuery,
   LoginRequest,
   MuteRequest,
+  MuteScheduleRequest,
   Passkey,
   Profile,
   Project,
@@ -155,6 +156,10 @@ export const issues = {
   /** Mute an issue. Omit `body` to mute forever; pass a period/rate to auto-unmute. */
   mute: (id: string, body?: MuteRequest, ctx?: Ctx) =>
     http.post<Issue>(`/issues/${id}/mute`, { body, fetch: ctx?.fetch }),
+  saveMuteSchedule: (id: string, body: MuteScheduleRequest, ctx?: Ctx) =>
+    http.put<void>(`/issues/${id}/mute-schedule`, { body, fetch: ctx?.fetch }),
+  removeMuteSchedule: (id: string, ctx?: Ctx) =>
+    http.delete<void>(`/issues/${id}/mute-schedule`, { fetch: ctx?.fetch }),
   unresolve: (id: string, ctx?: Ctx) =>
     http.post<Issue>(`/issues/${id}/unresolve`, { fetch: ctx?.fetch }),
   /** Override an issue's fingerprint (merge / split). Returns the surviving issue. */

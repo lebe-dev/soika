@@ -13,6 +13,30 @@ notifications are delivered at a time; the rest wait their turn. Mute rules are
 still checked before the response. Deliveries that are still running when the
 process stops are not retried.
 
+## Scheduled issue mute
+
+In an issue's **Mute** menu, set a daily start time, end time and IANA time
+zone. The start is inclusive and the end exclusive; intervals may cross
+midnight. The schedule follows local clock time when the zone changes offset.
+It is independent of the issue's status and its one-off mute.
+
+Occurrences during the interval remain visible and count normally, but firing
+notifications are suppressed. If at least one occurrence was recorded during
+an interval, the first new occurrence outside it that passes the project,
+issue and tag mute rules triggers one notification. Ending the interval alone
+sends nothing. Editing or removing a schedule clears any pending notification.
+A repeated event ID in the same project is accepted without recording or
+counting another occurrence or changing the pending notification while the
+original event remains stored. Once retention or deletion removes it, the same
+ID can be accepted again.
+
+The notification uses the regression delivery path: enabled project webhooks,
+email for opted-in recipients and Alertmanager use their usual settings. A
+scheduled mute closes an existing Alertmanager alert during reconciliation; a
+new firing alert requires an eligible occurrence after the interval. Delivery
+runs in the background and can be lost if the process stops after the pending
+notification is claimed.
+
 ## Alertmanager
 
 For a setup walkthrough, project severity classes, readable messages and VMRule examples, see
@@ -70,7 +94,7 @@ and YAML modes the configured URL or environment fallback is used.
 The channel is also disabled by default. Its configuration applies to every project,
 independently of Email and Webhooks. Enabling it does not send old issues.
 
-- A new issue or regression sends a firing alert, unless the project or issue is muted.
+- A new issue, regression or eligible recurrence after a scheduled mute sends a firing alert, unless another mute applies.
 - Soika stores the alert identity before delivery and refreshes tracked unresolved
   alerts at the global or per-project interval (60 seconds by default). Each firing
   payload has `endsAt` at least five minutes ahead, or three intervals for longer

@@ -20,9 +20,11 @@
   import EventContext from '$lib/components/event-context.svelte';
   import IssueTimeline from '$lib/components/issue-timeline.svelte';
   import TagMuteRuleDialog from '$lib/components/tag-mute-rule-dialog.svelte';
+  import IssueMuteScheduleDialog from '$lib/components/issue-mute-schedule-dialog.svelte';
   import { extractContext } from '$lib/event-context';
   import { parseEvent } from '$lib/stacktrace';
   import { formatCount, formatDateTime, formatRelative } from '$lib/format';
+  import { formatClockTime } from '$lib/time-input';
   import { severityStyle } from '$lib/severity';
   import { cn } from '$lib/utils';
   import PageTitle from '$lib/components/page-title.svelte';
@@ -176,6 +178,8 @@
   // "Mute by tags" — opens a form prefilled with the current event's tags, which
   // creates a project-level rule that suppresses notifications for matching events.
   let muteByTagsOpen = $state(false);
+  let muteScheduleOpen = $state(false);
+
   const currentEventTags = $derived(currentEvent ? extractContext(currentEvent.payload).tags : []);
 
   // Copy the issue (with the currently shown event) to the clipboard as JSON.
@@ -252,6 +256,23 @@
               <VolumeX class="size-4" />
               {$t('unmute')}
             </Button>
+            <DropdownMenu.Root>
+              <DropdownMenu.Trigger {disabled}>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={acting || disabled}
+                  aria-label={$t('mute_for_until')}
+                >
+                  <ChevronDown class="size-4" />
+                </Button>
+              </DropdownMenu.Trigger>
+              <DropdownMenu.Content align="end" class="w-52">
+                <DropdownMenu.Item {disabled} onclick={() => (muteScheduleOpen = true)}>
+                  {$t('schedule_mute')}
+                </DropdownMenu.Item>
+              </DropdownMenu.Content>
+            </DropdownMenu.Root>
           {:else}
             <!-- Split button: bare "Mute" (forever) + a dropdown of periods. -->
             <div class="flex">
@@ -292,6 +313,9 @@
                     </DropdownMenu.Item>
                   {/each}
                   <DropdownMenu.Separator />
+                  <DropdownMenu.Item {disabled} onclick={() => (muteScheduleOpen = true)}>
+                    {$t('schedule_mute')}
+                  </DropdownMenu.Item>
                   <DropdownMenu.Item {disabled} onclick={() => (muteByTagsOpen = true)}>
                     <Tag class="size-4" />
                     {$t('mute_by_tags_4deade')}
@@ -316,6 +340,20 @@
           </DropdownMenu.Root>
         </div>
       </div>
+
+      {#if data.issue.mute_schedule}
+        <p class="text-muted-foreground flex items-center gap-1.5 text-sm">
+          <VolumeX class="size-3.5 shrink-0" aria-hidden="true" />
+          <span>
+            {$t('schedule_daily')}: {formatClockTime(data.issue.mute_schedule.start_minute)} - {formatClockTime(
+              data.issue.mute_schedule.end_minute
+            )}
+            {data.issue.mute_schedule.timezone} · {$t(
+              data.issue.mute_schedule.active ? 'schedule_active' : 'schedule_inactive'
+            )}
+          </span>
+        </p>
+      {/if}
 
       <div class="space-y-1">
         <h1 class="text-2xl font-semibold tracking-tight break-words">{issue.title}</h1>
@@ -480,6 +518,12 @@
   {/if}
 </div>
 
+<IssueMuteScheduleDialog
+  bind:open={muteScheduleOpen}
+  issueId={issue.id}
+  schedule={data.issue.mute_schedule ?? null}
+  displayTimezone={timezone}
+/>
 <TagMuteRuleDialog bind:open={muteByTagsOpen} {projectId} prefillTags={currentEventTags} />
 
 <style>

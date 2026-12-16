@@ -1,6 +1,6 @@
 //! Issue repository port.
 
-use crate::domain::{Id, Issue, IssueStatus, MuteSpec, Timestamp};
+use crate::domain::{Id, Issue, IssueStatus, MuteSchedule, MuteSpec, Timestamp};
 use crate::error::Result;
 use async_trait::async_trait;
 use std::collections::HashMap;
@@ -113,9 +113,28 @@ impl IssueTriage {
     }
 }
 
+#[derive(Debug, Clone)]
+pub struct StoredMuteSchedule {
+    pub schedule: MuteSchedule,
+    pub version: Id,
+    pub pending: bool,
+}
+
 /// CRUD + grouping/ingestion queries for issues.
 #[async_trait]
 pub trait IssueRepository: Send + Sync {
+    async fn ingest_atomic(
+        &self,
+        upsert: IssueUpsert,
+        event: crate::ports::NewEvent,
+    ) -> Result<Option<(UpsertOutcome, crate::domain::Event)>>;
+
+    async fn get_mute_schedule(&self, issue_id: Id) -> Result<Option<StoredMuteSchedule>>;
+    async fn save_mute_schedule(&self, issue_id: Id, schedule: &MuteSchedule) -> Result<()>;
+    async fn delete_mute_schedule(&self, issue_id: Id) -> Result<()>;
+    async fn arm_mute_schedule(&self, issue_id: Id, version: Id) -> Result<bool>;
+    async fn claim_mute_schedule(&self, issue_id: Id, version: Id) -> Result<bool>;
+
     async fn find_by_id(&self, id: Id) -> Result<Option<Issue>>;
 
     /// Resolve an issue from its short public id (web URLs / SPA API).

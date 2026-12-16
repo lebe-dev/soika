@@ -17,10 +17,11 @@
 use super::{Db, is_unique_violation, now, ts, unique_short_id_on};
 use crate::adapters::retry::retry_write;
 use crate::config::WritePolicy;
-use crate::domain::{Id, Issue, IssueStatus, MuteSpec, Timestamp};
+use crate::domain::{Event, Id, Issue, IssueStatus, MuteSchedule, MuteSpec, Timestamp};
 use crate::error::{Error, Result};
 use crate::ports::{
-    IssueFilter, IssueRepository, IssueSort, IssueTriage, IssueUpsert, TriageOutcome, UpsertOutcome,
+    IssueFilter, IssueRepository, IssueSort, IssueTriage, IssueUpsert, NewEvent,
+    StoredMuteSchedule, TriageOutcome, UpsertOutcome,
 };
 use async_trait::async_trait;
 use sqlx::{AssertSqlSafe, FromRow, Postgres, Transaction};
@@ -60,12 +61,20 @@ impl PgIssueRepository {
     /// `None` when the issue vanished between a conflicting insert and the row
     /// lock (deleted concurrently); the caller simply runs it again.
     async fn upsert_once(&self, upsert: &IssueUpsert) -> Result<Option<UpsertOutcome>> {
-        let seen = ts(upsert.seen_at);
         let mut tx = self.db.begin().await?;
+        let outcome = Self::upsert_on(&mut tx, upsert).await?;
+        tx.commit().await?;
+        Ok(outcome)
+    }
 
-        if let Some(current) = lock_by_fingerprint(&mut tx, upsert).await? {
-            let outcome = bump_existing(&mut tx, current, upsert, seen).await?;
-            tx.commit().await?;
+    async fn upsert_on(
+        tx: &mut Transaction<'_, Postgres>,
+        upsert: &IssueUpsert,
+    ) -> Result<Option<UpsertOutcome>> {
+        let seen = ts(upsert.seen_at);
+
+        if let Some(current) = lock_by_fingerprint(tx, upsert).await? {
+            let outcome = bump_existing(tx, current, upsert, seen).await?;
             return Ok(Some(outcome));
         }
 
@@ -73,7 +82,7 @@ impl PgIssueRepository {
         // environment/release (like culprit/level) are set on first sight only.
         // `ON CONFLICT DO NOTHING` settles a race with a concurrent insert of the
         // same fingerprint atomically.
-        let short_id = unique_short_id_on(&mut tx, "issues").await?;
+        let short_id = unique_short_id_on(tx, "issues").await?;
         let inserted = sqlx::query_as::<_, IssueRow>(AssertSqlSafe(format!(
             "INSERT INTO issues \
                 (id, short_id, project_id, fingerprint, title, culprit, level, \
@@ -96,12 +105,11 @@ impl PgIssueRepository {
         .bind(crate::domain::notifications::event_severity_rank(
             upsert.level.as_deref(),
         ))
-        .fetch_optional(&mut *tx)
+        .fetch_optional(&mut **tx)
         .await?;
 
         if let Some(row) = inserted {
             let issue = row.into_domain()?;
-            tx.commit().await?;
             return Ok(Some(UpsertOutcome {
                 issue,
                 is_new: true,
@@ -111,11 +119,10 @@ impl PgIssueRepository {
 
         // Lost the race: a concurrent writer committed this fingerprint first.
         // Under READ COMMITTED the next statement sees that row, so bump it.
-        let Some(current) = lock_by_fingerprint(&mut tx, upsert).await? else {
+        let Some(current) = lock_by_fingerprint(tx, upsert).await? else {
             return Ok(None);
         };
-        let outcome = bump_existing(&mut tx, current, upsert, seen).await?;
-        tx.commit().await?;
+        let outcome = bump_existing(tx, current, upsert, seen).await?;
         Ok(Some(outcome))
     }
 
@@ -370,6 +377,102 @@ impl PgIssueRepository {
 
 #[async_trait]
 impl IssueRepository for PgIssueRepository {
+    async fn ingest_atomic(
+        &self,
+        upsert: IssueUpsert,
+        event: NewEvent,
+    ) -> Result<Option<(UpsertOutcome, Event)>> {
+        if upsert.project_id != event.project_id {
+            return Err(Error::validation(
+                "event project does not match issue project",
+            ));
+        }
+        for _ in 0..RACE_ATTEMPTS {
+            let result = retry_write(&self.write, "ingest event", || async {
+                let mut tx = self.db.begin().await?;
+                let key = format!("{}:{}", event.project_id, event.event_id);
+                sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))")
+                    .bind(key).execute(&mut *tx).await?;
+                let exists: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM events WHERE project_id = $1 AND event_id = $2)")
+                    .bind(event.project_id).bind(&event.event_id).fetch_one(&mut *tx).await?;
+                if exists {
+                    tx.commit().await?;
+                    return Ok(Some(None));
+                }
+                let Some(outcome) = Self::upsert_on(&mut tx, &upsert).await? else {
+                    return Ok(None);
+                };
+                let stored = Event {
+                    id: Id::new_v4(), event_id: event.event_id.clone(), issue_id: outcome.issue.id,
+                    project_id: event.project_id, payload: event.payload.clone(), received_at: ts(event.received_at),
+                };
+                sqlx::query("INSERT INTO events (id, event_id, issue_id, project_id, payload, received_at) VALUES ($1, $2, $3, $4, $5, $6)")
+                    .bind(stored.id).bind(&stored.event_id).bind(stored.issue_id).bind(stored.project_id)
+                    .bind(serde_json::to_string(&stored.payload)?).bind(stored.received_at).execute(&mut *tx).await?;
+                tx.commit().await?;
+                Ok(Some(Some((outcome, stored))))
+            }).await?;
+            if let Some(result) = result {
+                return Ok(result);
+            }
+        }
+        Err(Error::internal(
+            "ingest event kept losing races to concurrent issue deletes",
+        ))
+    }
+
+    async fn get_mute_schedule(&self, issue_id: Id) -> Result<Option<StoredMuteSchedule>> {
+        let row: Option<(i32, i32, String, Id, bool)> = sqlx::query_as("SELECT start_minute, end_minute, timezone, version, pending FROM issue_mute_schedules WHERE issue_id = $1")
+            .bind(issue_id).fetch_optional(&self.db).await?;
+        row.map(|(start, end, timezone, version, pending)| {
+            let schedule = u16::try_from(start)
+                .ok()
+                .zip(u16::try_from(end).ok())
+                .and_then(|(start, end)| MuteSchedule::new(start, end, &timezone))
+                .ok_or_else(|| Error::internal("invalid stored mute schedule"))?;
+            Ok(StoredMuteSchedule {
+                schedule,
+                version,
+                pending,
+            })
+        })
+        .transpose()
+    }
+
+    async fn save_mute_schedule(&self, issue_id: Id, schedule: &MuteSchedule) -> Result<()> {
+        let version = Id::new_v4();
+        retry_write(&self.write, "save issue mute schedule", || async {
+            sqlx::query("INSERT INTO issue_mute_schedules (issue_id, start_minute, end_minute, timezone, version, pending) VALUES ($1, $2, $3, $4, $5, FALSE) ON CONFLICT(issue_id) DO UPDATE SET start_minute = excluded.start_minute, end_minute = excluded.end_minute, timezone = excluded.timezone, version = excluded.version, pending = FALSE")
+                .bind(issue_id).bind(i32::from(schedule.start_minute)).bind(i32::from(schedule.end_minute)).bind(schedule.timezone.to_string()).bind(version).execute(&self.db).await?;
+            Ok(())
+        }).await
+    }
+
+    async fn delete_mute_schedule(&self, issue_id: Id) -> Result<()> {
+        retry_write(&self.write, "delete issue mute schedule", || async {
+            sqlx::query("DELETE FROM issue_mute_schedules WHERE issue_id = $1")
+                .bind(issue_id)
+                .execute(&self.db)
+                .await?;
+            Ok(())
+        })
+        .await
+    }
+
+    async fn arm_mute_schedule(&self, issue_id: Id, version: Id) -> Result<bool> {
+        retry_write(&self.write, "arm issue mute schedule", || async {
+            Ok(sqlx::query("UPDATE issue_mute_schedules SET pending = TRUE WHERE issue_id = $1 AND version = $2 AND pending = FALSE")
+                .bind(issue_id).bind(version).execute(&self.db).await?.rows_affected() != 0)
+        }).await
+    }
+
+    async fn claim_mute_schedule(&self, issue_id: Id, version: Id) -> Result<bool> {
+        retry_write(&self.write, "claim issue mute schedule", || async {
+            Ok(sqlx::query("UPDATE issue_mute_schedules SET pending = FALSE WHERE issue_id = $1 AND version = $2 AND pending = TRUE")
+                .bind(issue_id).bind(version).execute(&self.db).await?.rows_affected() != 0)
+        }).await
+    }
+
     async fn find_by_id(&self, id: Id) -> Result<Option<Issue>> {
         self.find_one("id = $1", id).await
     }
